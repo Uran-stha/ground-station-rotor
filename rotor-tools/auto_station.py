@@ -30,7 +30,7 @@ import sat_track as st
 HERE = os.path.dirname(os.path.abspath(__file__))
 CONFIG = os.path.join(HERE, "auto.json")
 LOG_DIR = os.path.join(HERE, "logs")
-PELTRACK_LOG = r"D:\Antarikchya\Antennas\rotor\Peltrack-main\peltrack.log"
+PELTRACK_LOG = os.path.normpath(os.path.join(HERE, "..", "Peltrack-main", "peltrack.log"))
 C_KMS = 299792.458
 
 DEFAULT_CONFIG = {

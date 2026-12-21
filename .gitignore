@@ -1,0 +1,13 @@
+venv-sat/
+venv*/
+.venv/
+__pycache__/
+*.pyc
+old-backups/
+logs/
+recordings/
+tle-cache/
+reports/
+status/
+*.log
+*.lock

@@ -28,8 +28,9 @@ from skyfield.api import EarthSatellite, load, wgs84
 HERE = os.path.dirname(os.path.abspath(__file__))
 STATION_FILE = os.path.join(HERE, "station.json")
 TLE_DIR = os.path.join(HERE, "tle-cache")
-PELTRACK_CONFIG = r"D:\Antarikchya\Antennas\rotor\Peltrack-main\config.json"
-PELTRACK_LIMITS = r"D:\Antarikchya\Antennas\rotor\Peltrack-main\limits.json"
+PELTRACK_DIR = os.path.normpath(os.path.join(HERE, "..", "Peltrack-main"))
+PELTRACK_CONFIG = os.path.join(PELTRACK_DIR, "config.json")
+PELTRACK_LIMITS = os.path.join(PELTRACK_DIR, "limits.json")
 
 DEFAULT_STATION = {"name": "Kathmandu (CHANGE ME)", "lat": 27.7172, "lon": 85.3240, "alt_m": 1400,
                    "min_el": 5.0, "park_az": None, "park_el": 0.0, "half_beam_deg": 7.0}
