@@ -1,0 +1,8 @@
+certifi==2026.11.20
+jplephem==2.24
+numpy==2.5.5
+pyadi-iio==0.0.21
+pylibiio==1.0
+scipy==1.18.1
+sgp4==2.27
+skyfield==1.55
