@@ -1,6 +1,6 @@
 # Antenna Rotor – satellite ground station
 
-Software for a home satellite ground station on Windows. **Peltrack** drives a Pelco-D pan/tilt rotor over a USB-RS485 (CH340) adapter and listens on port 4533. **rotor-tools** is a control panel in your browser (http://localhost:8080): start the rotor, jog, park, track a satellite, auto station, sun calibration, satellite status and PDF pass reports.
+Software for a home satellite ground station on Windows. **Peltrack** drives a Pelco-D pan/tilt rotor over a USB-RS485 (CH340) adapter and listens on port 4533 (or the next free port; it is shown in the Peltrack window, for Gpredict/Hamlib). **rotor-tools** is a control panel in your browser (http://localhost:8080, or the next free port if 8080 is in use): start the rotor, jog, park, track a satellite, auto station, sun calibration, satellite status and PDF pass reports.
 
 ## What you need
 
@@ -25,7 +25,7 @@ Software for a home satellite ground station on Windows. **Peltrack** drives a P
    venv-sat\Scripts\python -m pip install -r requirements.txt
    ```
 6. Put your own latitude, longitude and altitude in `rotor-tools\station.json` (see "Set up for your site").
-7. Switch on the rotor (12 V). Double-click `rotor-tools\0-panel.bat`, open **http://localhost:8080** and press **Start rotor (Peltrack)**. The USB adapter is found by itself.
+7. Switch on the rotor (12 V). Double-click `rotor-tools\0-panel.bat`. It finds a free port and opens the panel in your browser. Press **Start rotor (Peltrack)**. The USB adapter is found by itself, and the **Peltrack** tab in the panel shows Peltrack's own page. You only need the panel's address: Peltrack is on the same port at `/peltrack/`.
 
 ## Set up for your site
 

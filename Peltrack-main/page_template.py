@@ -315,12 +315,15 @@ HTML_PAGE = """
   const EL_MIN = Number("{{el_min}}");
   const EL_MAX = Number("{{el_max}}");
 
+  // '/' on Peltrack's own port, '/peltrack/' when the control panel shows this page on its port
+  const BASE = window.location.pathname.replace(/[^/]*$/, '');
+
   function setAction(name) { actionInput.value = name; }
   async function postAction(name) {
     setAction(name);
     try {
       const fd = new FormData(form);
-      await fetch('/', { method: 'POST', body: fd, credentials: 'same-origin' });
+      await fetch(BASE, { method: 'POST', body: fd, credentials: 'same-origin' });
     } catch (err) { console.error('POST failed', err); }
   }
 
@@ -491,7 +494,7 @@ HTML_PAGE = """
   }
 
   // Socket wiring
-  const socket = io();
+  const socket = BASE === '/' ? io() : io({ path: BASE + 'socket.io', transports: ['polling'] });
   socket.on('position', (data) => {
     if ('az' in data) updateAzimuth(data.az);
     if ('el' in data) updateElevation(data.el);

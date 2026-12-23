@@ -11,6 +11,8 @@ from __future__ import annotations
 
 import argparse
 import logging
+import os
+import socket
 import threading
 import json
 
@@ -279,6 +281,53 @@ def control():
 # ---------------------------------------------------------------------------
 # Main
 # ---------------------------------------------------------------------------
+WEB_PORTS = range(5000, 5020)      # the first free one is used
+CONTROL_PORTS = range(4533, 4553)  # rotctld-style control port, the first free one is used
+_HERE = os.path.dirname(os.path.abspath(__file__))
+WEB_PORT_FILE = os.path.join(_HERE, "web_port.txt")            # read by rotor-tools
+CONTROL_PORT_FILE = os.path.join(_HERE, "control_port.txt")    # read by rotor-tools
+
+
+def port_free(port):
+    """True if no program uses this port (checked for both 127.0.0.1 and localhost's ::1)."""
+    for family, addr in ((socket.AF_INET, "127.0.0.1"), (socket.AF_INET6, "::1")):
+        try:
+            with socket.socket(family, socket.SOCK_STREAM) as s:
+                s.settimeout(0.3)
+                if s.connect_ex((addr, port)) == 0:
+                    return False
+        except OSError:
+            pass                       # e.g. no IPv6 on this PC
+    try:
+        with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as s:
+            if hasattr(socket, "SO_EXCLUSIVEADDRUSE"):      # Windows
+                s.setsockopt(socket.SOL_SOCKET, socket.SO_EXCLUSIVEADDRUSE, 1)
+            else:
+                s.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
+            s.bind(("0.0.0.0", port))
+            return True
+    except OSError:
+        return False
+
+
+def pick_port(ports):
+    """First free port of the list, or any free port from the system if all are taken."""
+    for port in ports:
+        if port_free(port):
+            return port
+    with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as s:
+        s.bind(("0.0.0.0", 0))
+        return s.getsockname()[1]
+
+
+def save_port(path, port):
+    try:
+        with open(path, "w", encoding="ascii") as f:
+            f.write(str(port))
+    except OSError as err:
+        logging.warning("Cannot write %s: %s", path, err)
+
+
 def main() -> None:
     """Entry point for the Peltrack application."""
     logging.basicConfig(level=logging.INFO, format="%(asctime)s - %(levelname)s - %(message)s")
@@ -301,15 +350,27 @@ def main() -> None:
     else:
         logging.info("Feedback OFF: position is estimated from timing.")
 
-    EasyCommServerManager.start(update_callback=socketio_emit_position)
+    control_port = pick_port(CONTROL_PORTS)
+    save_port(CONTROL_PORT_FILE, control_port)
+    EasyCommServerManager.start(update_callback=socketio_emit_position, port=control_port)
     server = EasyCommServerManager.get_instance()
 
-    logging.info("Starting web server at http://localhost:5000")
+    web_port = pick_port(WEB_PORTS)
+    save_port(WEB_PORT_FILE, web_port)
+
+    logging.info("Starting web server at http://localhost:%d", web_port)
+    print("Peltrack page: http://localhost:%d   Control port (Gpredict/Hamlib): %d"
+          % (web_port, control_port), flush=True)
     try:
-        socketio.run(app, host="0.0.0.0", port=5000)
+        socketio.run(app, host="0.0.0.0", port=web_port)
     except KeyboardInterrupt:
         logging.info("Shutting down Peltrack.")
     finally:
+        for path in (WEB_PORT_FILE, CONTROL_PORT_FILE):
+            try:
+                os.remove(path)
+            except OSError:
+                pass
         if server:
             server.stop()
 

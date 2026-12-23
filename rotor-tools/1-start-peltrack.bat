@@ -1,5 +1,5 @@
 @echo off
-rem Starts Peltrack (the Pelco-D driver + rotctld-style server on localhost:4533).
+rem Starts Peltrack (the Pelco-D driver + rotctld-style server on localhost:4533 or the next free port).
 rem Usage: 1-start-peltrack.bat [COMx]   (no COM given = auto-find the CH340 adapter)
 call "%~dp0_env.bat"
 set "PORT=%~1"
