@@ -1,4 +1,5 @@
 """Ground station control panel: a small web page on http://localhost:8080
+(or the next free port, 8090 and up, if another program already uses 8080)
 
 Buttons instead of double-clicking the .bat files. Only this PC can open it
 (it listens on 127.0.0.1). Programs it starts open in their own console window,
@@ -6,6 +7,7 @@ exactly like the .bat files, so you can still read their output there.
 
 Start:  0-panel.bat   (or: venv-sat\\Scripts\\python.exe panel.py)
 """
+import http.client
 import json
 import os
 import re
@@ -14,6 +16,7 @@ import subprocess
 import sys
 import threading
 import time
+import urllib.request
 import webbrowser
 from datetime import datetime, timedelta, timezone
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
@@ -26,7 +29,8 @@ PELTRACK = os.path.normpath(os.path.join(HERE, "..", "Peltrack-main"))
 STATION = os.path.join(HERE, "station.json")
 LOCK = os.path.join(HERE, "tracking.lock")
 PELLOG = os.path.join(PELTRACK, "peltrack.log")
-PORT = int(os.environ.get("PANEL_PORT", "8080"))
+PORTS = [int(os.environ.get("PANEL_PORT", "8080"))] + list(range(8090, 8110))   # first free one is used
+PANEL_ID = "ground-station-panel"     # /ping answer: how a second start finds the running panel
 ROT_PORT = int(os.environ.get("PANEL_ROTCTL_PORT", "4533"))   # tests use a fake Peltrack
 NEW_CONSOLE = getattr(subprocess, "CREATE_NEW_CONSOLE", 0)
 SAT_RE = re.compile(r"^[A-Za-z0-9 ()\-._+/,]{1,60}$")   # satellite name or NORAD number
@@ -47,6 +51,48 @@ jobs_lock = threading.Lock()
 
 
 # ------------------------------------------------------------------ helpers
+def port_free(port):
+    """True if no program uses this port (checked for both 127.0.0.1 and localhost's ::1)."""
+    for family, addr in ((socket.AF_INET, "127.0.0.1"), (socket.AF_INET6, "::1")):
+        try:
+            with socket.socket(family, socket.SOCK_STREAM) as s:
+                s.settimeout(0.3)
+                if s.connect_ex((addr, port)) == 0:
+                    return False
+        except OSError:
+            pass                       # e.g. no IPv6 on this PC
+    try:
+        with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as s:
+            if hasattr(socket, "SO_EXCLUSIVEADDRUSE"):      # Windows
+                s.setsockopt(socket.SOL_SOCKET, socket.SO_EXCLUSIVEADDRUSE, 1)
+            else:
+                s.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
+            s.bind(("127.0.0.1", port))
+            return True
+    except OSError:
+        return False
+
+
+def is_panel(port):
+    """True if the program on this port is this control panel."""
+    try:
+        opener = urllib.request.build_opener(urllib.request.ProxyHandler({}))
+        with opener.open("http://127.0.0.1:%d/ping" % port, timeout=2) as r:
+            return r.read(100).decode("ascii", "replace") == PANEL_ID
+    except (OSError, ValueError, http.client.HTTPException):
+        return False
+
+
+def peltrack_url():
+    """Address of Peltrack's own page (it writes the port it got to web_port.txt)."""
+    try:
+        with open(os.path.join(PELTRACK, "web_port.txt"), encoding="ascii") as f:
+            port = int(f.read())
+    except (OSError, ValueError):
+        port = 5000
+    return "http://localhost:%d" % port
+
+
 def rotctl(cmd, nlines):
     """One command to Peltrack's port 4533. Returns reply lines or None if Peltrack is off."""
     try:
@@ -245,6 +291,8 @@ def act(a):
         return "Unknown satellite name (e.g. ISS, SO-50, 25544)"
 
     if kind == "peltrack":
+        if rotctl("p", 2) is not None:
+            return "Peltrack is already running."
         return start("Peltrack", q(os.path.join(HERE, "1-start-peltrack.bat")))
     if kind == "track":
         mode = {"dry": " --dry", "real": "", "once": " --once"}.get(a.get("mode"), " --dry")
@@ -434,6 +482,7 @@ def _status():
     return {
         "time": datetime.now().strftime("%H:%M:%S"),
         "peltrack": pos is not None,
+        "peltrack_url": peltrack_url() if pos is not None else None,
         "az": pos[0].strip() if pos else None,
         "rotor_az": dash_az(pos),
         "el": pos[1].strip() if pos and len(pos) > 1 else None,
@@ -494,7 +543,8 @@ a{color:var(--acc)}label{cursor:pointer}
 <div class="side">
  <div class="brand">&#128752; Ground Station</div>
  <span class="nav on" data-p="home">&#8962; Home</span>
- <span class="nav" data-p="track">&#9678; Track satellite</span>
+ <span class="nav" data-p="peltrack">&#8982; Peltrack</span>
+<span class="nav" data-p="track">&#9678; Track satellite</span>
  <span class="nav" data-p="report">&#9636; Pass report</span>
  <span class="nav" data-p="auto">&#10227; Auto station</span>
  <span class="nav" data-p="settings">&#9881; Settings</span>
@@ -544,6 +594,13 @@ a{color:var(--acc)}label{cursor:pointer}
   <div class="card"><h3>What is happening now</h3><div id="trk" style="font-weight:600"></div><div id="jobs" class="muted">-</div>
    <pre class="live" style="display:none"></pre></div>
  </div>
+
+ <!-- PELTRACK: its own page, shown inside the panel -->
+ <div class="page" id="p-peltrack"><div class="card"><h3>Peltrack</h3>
+  <div id="peloff" class="muted">Peltrack is off. Press Start rotor (Peltrack) on Home first.</div>
+  <a id="pellink" target="_blank" rel="noopener" style="display:none;color:var(--acc)"></a>
+  <iframe id="pelframe" title="Peltrack" src="about:blank" style="display:none;width:100%;height:78vh;border:0;margin-top:10px;background:#fff"></iframe>
+ </div></div>
 
  <!-- TRACK one satellite -->
  <div class="page" id="p-track"><div class="grid2">
@@ -620,7 +677,7 @@ function toggleTheme(){const d=document.documentElement.classList.toggle('dark')
 function show(p){document.querySelectorAll('.page').forEach(e=>e.classList.toggle('on',e.id==='p-'+p));
  document.querySelectorAll('.nav').forEach(e=>e.classList.toggle('on',e.dataset.p===p));
  document.getElementById('ptitle').textContent=document.querySelector('.nav[data-p="'+p+'"]').textContent.slice(2);
- localStorage.page=p}
+ localStorage.page=p;showPeltrack()}
 document.querySelectorAll('.nav').forEach(e=>e.onclick=()=>show(e.dataset.p));
 function say(t){const m=document.getElementById('msg');m.textContent=t;m.style.display='block';clearTimeout(say.t);say.t=setTimeout(()=>m.style.display='none',8000)}
 function outEl(){return document.querySelector('.page.on .out')||document.querySelector('#p-track .out')}
@@ -667,10 +724,16 @@ document.addEventListener('keydown',e=>{if(!document.getElementById('p-home').cl
  if(/INPUT|TEXTAREA|SELECT/.test(document.activeElement.tagName)&&document.activeElement.type!=='radio')return;
  const k={ArrowUp:'up',ArrowDown:'down',ArrowLeft:'left',ArrowRight:'right'}[e.key];
  if(k){e.preventDefault();if(!e.repeat)jog(k)} else if(e.key===' '||e.key==='Escape'){e.preventDefault();go({do:'halt'})}});
-let fails=0;
+let fails=0,pelUrl=null;
+function showPeltrack(u){if(u!==undefined)pelUrl=u;       // load Peltrack's page only while its tab is open
+ const f=document.getElementById('pelframe'),on=document.getElementById('p-peltrack').classList.contains('on'),want=pelUrl&&on?pelUrl:'about:blank';
+ if(f.getAttribute('src')!==want)f.setAttribute('src',want);
+ f.style.display=pelUrl?'':'none';document.getElementById('peloff').style.display=pelUrl?'none':'';
+ const a=document.getElementById('pellink');a.style.display=pelUrl?'':'none';if(pelUrl){a.href=pelUrl;a.textContent='Open in its own tab ('+pelUrl+')'}}
 async function refresh(){try{const s=await (await fetch('/status',{signal:AbortSignal.timeout(15000)})).json();fails=0;
  document.getElementById('pdot').style.background=s.peltrack?'var(--ok)':'var(--bad)';
  document.getElementById('pstate').textContent=s.peltrack?'Rotor connected':'Rotor not connected (Peltrack off)';
+ showPeltrack(s.peltrack_url);
  document.getElementById('az').textContent=s.az!=null?Math.round(s.az)+'\u00b0':'-';
  document.getElementById('azw').textContent=s.az!=null?dirOf(s.az):'';
  document.getElementById('raz').textContent=s.rotor_az!=null?Math.round(s.rotor_az)+'\u00b0':'-';
@@ -715,6 +778,8 @@ class H(BaseHTTPRequestHandler):
     def do_GET(self):
         if self.path.split("?")[0] == "/":            # "/?theme=dark" too
             self._send(200, PAGE, "text/html; charset=utf-8")
+        elif self.path == "/ping":
+            self._send(200, PANEL_ID, "text/plain")
         elif self.path == "/status":
             self._send(200, json.dumps(status()), "application/json")
         elif self.path.startswith("/reports/"):       # download a made report (PDF or TLE text)
@@ -747,14 +812,30 @@ class H(BaseHTTPRequestHandler):
         self._send(200, msg, "text/plain; charset=utf-8")
 
 
+class Server(ThreadingHTTPServer):
+    allow_reuse_address = os.name != "nt"    # on Windows "reuse" would share another program's port
+
+
 def main():
-    try:
-        srv = ThreadingHTTPServer(("127.0.0.1", PORT), H)
-    except OSError:
-        print("The panel is already running on port %d. Opening the browser..." % PORT)
-        webbrowser.open("http://localhost:%d" % PORT)
+    srv = None
+    for port in PORTS:
+        if is_panel(port):
+            print("The panel is already running on port %d. Opening the browser..." % port)
+            webbrowser.open("http://localhost:%d" % port)
+            return
+    for port in PORTS:
+        if not port_free(port):
+            print("Port %d is used by another program, trying the next one..." % port)
+            continue
+        try:
+            srv = Server(("127.0.0.1", port), H)
+            break
+        except OSError:
+            continue
+    if srv is None:
+        print("No free port found (tried %d and %d-%d)." % (PORTS[0], PORTS[1], PORTS[-1]))
         return
-    url = "http://localhost:%d" % PORT
+    url = "http://localhost:%d" % port
     print("Control panel: %s   (keep this window open; closing it stops the panel)" % url)
     if "--no-browser" not in sys.argv:
         threading.Timer(1.0, webbrowser.open, args=(url,)).start()

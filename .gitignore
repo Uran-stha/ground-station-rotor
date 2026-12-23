@@ -11,3 +11,4 @@ reports/
 status/
 *.log
 *.lock
+web_port.txt

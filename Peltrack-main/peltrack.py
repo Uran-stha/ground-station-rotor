@@ -11,6 +11,8 @@ from __future__ import annotations
 
 import argparse
 import logging
+import os
+import socket
 import threading
 import json
 
@@ -279,6 +281,32 @@ def control():
 # ---------------------------------------------------------------------------
 # Main
 # ---------------------------------------------------------------------------
+WEB_PORTS = range(5000, 5020)      # the first free one is used
+WEB_PORT_FILE = os.path.join(os.path.dirname(os.path.abspath(__file__)), "web_port.txt")
+
+
+def port_free(port):
+    """True if no program uses this port (checked for both 127.0.0.1 and localhost's ::1)."""
+    for family, addr in ((socket.AF_INET, "127.0.0.1"), (socket.AF_INET6, "::1")):
+        try:
+            with socket.socket(family, socket.SOCK_STREAM) as s:
+                s.settimeout(0.3)
+                if s.connect_ex((addr, port)) == 0:
+                    return False
+        except OSError:
+            pass                       # e.g. no IPv6 on this PC
+    try:
+        with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as s:
+            if hasattr(socket, "SO_EXCLUSIVEADDRUSE"):      # Windows
+                s.setsockopt(socket.SOL_SOCKET, socket.SO_EXCLUSIVEADDRUSE, 1)
+            else:
+                s.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
+            s.bind(("0.0.0.0", port))
+            return True
+    except OSError:
+        return False
+
+
 def main() -> None:
     """Entry point for the Peltrack application."""
     logging.basicConfig(level=logging.INFO, format="%(asctime)s - %(levelname)s - %(message)s")
@@ -304,12 +332,29 @@ def main() -> None:
     EasyCommServerManager.start(update_callback=socketio_emit_position)
     server = EasyCommServerManager.get_instance()
 
-    logging.info("Starting web server at http://localhost:5000")
+    web_port = next((p for p in WEB_PORTS if port_free(p)), None)
+    if web_port is None:
+        logging.error("No free web port between %d and %d.", WEB_PORTS[0], WEB_PORTS[-1])
+        if server:
+            server.stop()
+        return
     try:
-        socketio.run(app, host="0.0.0.0", port=5000)
+        with open(WEB_PORT_FILE, "w", encoding="ascii") as f:   # rotor-tools/panel.py reads this
+            f.write(str(web_port))
+    except OSError as err:
+        logging.warning("Cannot write %s: %s", WEB_PORT_FILE, err)
+
+    logging.info("Starting web server at http://localhost:%d", web_port)
+    print("Peltrack page: http://localhost:%d" % web_port, flush=True)
+    try:
+        socketio.run(app, host="0.0.0.0", port=web_port)
     except KeyboardInterrupt:
         logging.info("Shutting down Peltrack.")
     finally:
+        try:
+            os.remove(WEB_PORT_FILE)
+        except OSError:
+            pass
         if server:
             server.stop()
 

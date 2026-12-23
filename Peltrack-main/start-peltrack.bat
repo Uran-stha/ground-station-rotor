@@ -10,6 +10,6 @@ if "%~1"=="" (
 )
 set BAUD=%~2
 if "%BAUD%"=="" set BAUD=2400
-echo Starting Peltrack on %~1 at %BAUD% baud. Open http://localhost:5000
+echo Starting Peltrack on %~1 at %BAUD% baud. The page address is shown below when it is ready.
 venv\Scripts\python.exe peltrack.py --port %~1 --baud %BAUD%
 pause
