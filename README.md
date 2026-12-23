@@ -1,6 +1,6 @@
 # Antenna Rotor – satellite ground station
 
-Software for a home satellite ground station on Windows. **Peltrack** drives a Pelco-D pan/tilt rotor over a USB-RS485 (CH340) adapter and listens on port 4533. **rotor-tools** is a control panel in your browser (http://localhost:8080, or the next free port if 8080 is in use): start the rotor, jog, park, track a satellite, auto station, sun calibration, satellite status and PDF pass reports.
+Software for a home satellite ground station on Windows. **Peltrack** drives a Pelco-D pan/tilt rotor over a USB-RS485 (CH340) adapter and listens on port 4533 (or the next free port; it is shown in the Peltrack window, for Gpredict/Hamlib). **rotor-tools** is a control panel in your browser (http://localhost:8080, or the next free port if 8080 is in use): start the rotor, jog, park, track a satellite, auto station, sun calibration, satellite status and PDF pass reports.
 
 ## What you need
 

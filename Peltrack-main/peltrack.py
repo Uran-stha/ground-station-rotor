@@ -282,7 +282,10 @@ def control():
 # Main
 # ---------------------------------------------------------------------------
 WEB_PORTS = range(5000, 5020)      # the first free one is used
-WEB_PORT_FILE = os.path.join(os.path.dirname(os.path.abspath(__file__)), "web_port.txt")
+CONTROL_PORTS = range(4533, 4553)  # rotctld-style control port, the first free one is used
+_HERE = os.path.dirname(os.path.abspath(__file__))
+WEB_PORT_FILE = os.path.join(_HERE, "web_port.txt")            # read by rotor-tools
+CONTROL_PORT_FILE = os.path.join(_HERE, "control_port.txt")    # read by rotor-tools
 
 
 def port_free(port):
@@ -307,6 +310,24 @@ def port_free(port):
         return False
 
 
+def pick_port(ports):
+    """First free port of the list, or any free port from the system if all are taken."""
+    for port in ports:
+        if port_free(port):
+            return port
+    with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as s:
+        s.bind(("0.0.0.0", 0))
+        return s.getsockname()[1]
+
+
+def save_port(path, port):
+    try:
+        with open(path, "w", encoding="ascii") as f:
+            f.write(str(port))
+    except OSError as err:
+        logging.warning("Cannot write %s: %s", path, err)
+
+
 def main() -> None:
     """Entry point for the Peltrack application."""
     logging.basicConfig(level=logging.INFO, format="%(asctime)s - %(levelname)s - %(message)s")
@@ -329,31 +350,27 @@ def main() -> None:
     else:
         logging.info("Feedback OFF: position is estimated from timing.")
 
-    EasyCommServerManager.start(update_callback=socketio_emit_position)
+    control_port = pick_port(CONTROL_PORTS)
+    save_port(CONTROL_PORT_FILE, control_port)
+    EasyCommServerManager.start(update_callback=socketio_emit_position, port=control_port)
     server = EasyCommServerManager.get_instance()
 
-    web_port = next((p for p in WEB_PORTS if port_free(p)), None)
-    if web_port is None:                    # all taken: let the system give any free port
-        with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as s:
-            s.bind(("0.0.0.0", 0))
-            web_port = s.getsockname()[1]
-    try:
-        with open(WEB_PORT_FILE, "w", encoding="ascii") as f:   # rotor-tools/panel.py reads this
-            f.write(str(web_port))
-    except OSError as err:
-        logging.warning("Cannot write %s: %s", WEB_PORT_FILE, err)
+    web_port = pick_port(WEB_PORTS)
+    save_port(WEB_PORT_FILE, web_port)
 
     logging.info("Starting web server at http://localhost:%d", web_port)
-    print("Peltrack page: http://localhost:%d" % web_port, flush=True)
+    print("Peltrack page: http://localhost:%d   Control port (Gpredict/Hamlib): %d"
+          % (web_port, control_port), flush=True)
     try:
         socketio.run(app, host="0.0.0.0", port=web_port)
     except KeyboardInterrupt:
         logging.info("Shutting down Peltrack.")
     finally:
-        try:
-            os.remove(WEB_PORT_FILE)
-        except OSError:
-            pass
+        for path in (WEB_PORT_FILE, CONTROL_PORT_FILE):
+            try:
+                os.remove(path)
+            except OSError:
+                pass
         if server:
             server.stop()
 

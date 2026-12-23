@@ -1,4 +1,4 @@
-"""Automatic satellite tracker for the Pivot rotor via Peltrack (rotctld on port 4533).
+"""Automatic satellite tracker for the Pivot rotor via Peltrack (rotctld on port 4533 or the next free one).
 
   python sat_track.py passes ISS            -> next passes list
   python sat_track.py track 25544 --dry     -> dry run (prints, no rotor)
@@ -417,8 +417,17 @@ def print_passes(geo, sat, hours, min_el):
 
 
 # ---------------------------------------------------------------- rotor link
+def control_port():
+    """Peltrack's control port (it writes the port it got to control_port.txt)."""
+    try:
+        with open(os.path.join(os.path.dirname(PELTRACK_CONFIG), "control_port.txt"), encoding="ascii") as f:
+            return int(f.read())
+    except (OSError, ValueError):
+        return 4533
+
+
 class Rotor:
-    """Minimal rotctld client (Peltrack port 4533). dry=True prints only."""
+    """Minimal rotctld client. port None = find Peltrack's port. dry=True prints only."""
 
     def __init__(self, host, port, dry):
         self.dry = dry
@@ -428,7 +437,7 @@ class Rotor:
             self.connect()
 
     def connect(self):
-        self.sock = socket.create_connection(self.addr, timeout=5)
+        self.sock = socket.create_connection((self.addr[0], self.addr[1] or control_port()), timeout=5)
         self.buf = b""
 
     def _line(self):
@@ -452,7 +461,7 @@ class Rotor:
                     self.connect()
                 except OSError:
                     pass
-        raise OSError("Cannot connect to Peltrack (port 4533). Is Peltrack running?")
+        raise OSError("Cannot connect to Peltrack (port %d). Is Peltrack running?" % (self.addr[1] or control_port()))
 
     def get(self):
         if self.dry:
@@ -705,7 +714,7 @@ def main():
     ap.add_argument("--step", type=float, default=1.5, help="min change before a new P is sent (deg)")
     ap.add_argument("--lead", type=float, default=1.0, help="aim this many seconds ahead (s)")
     ap.add_argument("--host", default="localhost")
-    ap.add_argument("--port", type=int, default=4533)
+    ap.add_argument("--port", type=int, default=None, help="default: found by itself")
     a = ap.parse_args()
 
     if a.mode == "find":          # search only, no rotor, no station needed
@@ -729,7 +738,7 @@ def main():
         print_passes(geo, sat, a.hours, a.min_el)
         return
 
-    dry = a.dry or (a.sim and a.port == 4533)   # never fast-forward the real rotor
+    dry = a.dry or (a.sim and a.port in (None, 4533, control_port()))   # never fast-forward the real rotor
     rotor = Rotor(a.host, a.port, dry)
     trk = Tracker(geo, sat, rotor, a.step, a.lead)
     print("Mode: %s.  Ctrl+C to stop.\n" % ("DRY RUN (rotor does not move)" if dry else "REAL - rotor moves"))

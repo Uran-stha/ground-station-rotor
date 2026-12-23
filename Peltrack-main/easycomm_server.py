@@ -323,10 +323,10 @@ class EasyCommServerManager:
     _instance: Optional[EasyCommServer] = None
 
     @classmethod
-    def start(cls, update_callback=None) -> None:
+    def start(cls, update_callback=None, port: int = 4533) -> None:
         """Start the EasyComm server in a background thread."""
         if not isinstance(cls._instance, EasyCommServer):
-            cls._instance = EasyCommServer(update_callback=update_callback)
+            cls._instance = EasyCommServer(port=port, update_callback=update_callback)
         cls._instance.start()
 
     @classmethod

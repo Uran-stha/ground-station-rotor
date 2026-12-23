@@ -347,11 +347,11 @@ def wait_peltrack(log, host, port):
     warned = False
     while True:
         try:
-            socket.create_connection((host, port), timeout=3).close()
+            socket.create_connection((host, port or st.control_port()), timeout=3).close()
             return
         except OSError:
             if not warned:
-                log.alert("Peltrack (port %d) is not running. Start Peltrack; waiting..." % port)
+                log.alert("Peltrack (port %d) is not running. Start Peltrack; waiting..." % (port or st.control_port()))
                 warned = True
             time.sleep(30)
 
@@ -362,7 +362,7 @@ def main():
     ap.add_argument("--dry", action="store_true", help="do not move the rotor, print only")
     ap.add_argument("--sim", action="store_true", help="dry + first pass 30x fast-forward (test)")
     ap.add_argument("--host", default="localhost")
-    ap.add_argument("--port", type=int, default=4533)
+    ap.add_argument("--port", type=int, default=None, help="default: found by itself")
     a = ap.parse_args()
 
     cfg = load_config()

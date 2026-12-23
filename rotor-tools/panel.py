@@ -31,7 +31,7 @@ LOCK = os.path.join(HERE, "tracking.lock")
 PELLOG = os.path.join(PELTRACK, "peltrack.log")
 PORTS = [int(os.environ.get("PANEL_PORT", "8080"))] + list(range(8090, 8110))   # first free one is used
 PANEL_ID = "ground-station-panel"     # /ping answer: how a second start finds the running panel
-ROT_PORT = int(os.environ.get("PANEL_ROTCTL_PORT", "4533"))   # tests use a fake Peltrack
+ROT_PORT = os.environ.get("PANEL_ROTCTL_PORT")   # tests use a fake Peltrack
 NEW_CONSOLE = getattr(subprocess, "CREATE_NEW_CONSOLE", 0)
 SAT_RE = re.compile(r"^[A-Za-z0-9 ()\-._+/,]{1,60}$")   # satellite name or NORAD number
 
@@ -83,19 +83,20 @@ def is_panel(port):
         return False
 
 
-def peltrack_port():
-    """Port of Peltrack's own page (it writes the port it got to web_port.txt)."""
+def saved_port(name, default):
+    """A port Peltrack got when it started (it writes them to small files in its folder)."""
     try:
-        with open(os.path.join(PELTRACK, "web_port.txt"), encoding="ascii") as f:
+        with open(os.path.join(PELTRACK, name), encoding="ascii") as f:
             return int(f.read())
     except (OSError, ValueError):
-        return 5000
+        return default
 
 
 def rotctl(cmd, nlines):
-    """One command to Peltrack's port 4533. Returns reply lines or None if Peltrack is off."""
+    """One command to Peltrack's control port (4533, or the next free one). Returns reply lines or None if Peltrack is off."""
+    port = int(ROT_PORT) if ROT_PORT else saved_port("control_port.txt", 4533)
     try:
-        with socket.create_connection(("127.0.0.1", ROT_PORT), timeout=2) as s:
+        with socket.create_connection(("127.0.0.1", port), timeout=2) as s:
             s.sendall((cmd + "\n").encode())
             buf = b""
             s.settimeout(3)
@@ -104,8 +105,11 @@ def rotctl(cmd, nlines):
                 if not chunk:
                     break
                 buf += chunk
-            return buf.decode(errors="replace").split("\n")[:nlines]
-    except OSError:
+            reply = buf.decode(errors="replace").split("\n")[:nlines]
+            if cmd == "p":
+                [float(x) for x in reply]      # not two numbers = another program has this port
+            return reply
+    except (OSError, ValueError):
         return None
 
 
@@ -781,7 +785,7 @@ class H(BaseHTTPRequestHandler):
             return self._send(403, "forbidden", "text/plain")       # blocks other websites
         headers = {k: v for k, v in self.headers.items()
                    if k.lower() not in ("connection", "upgrade", "accept-encoding", "content-length")}
-        conn = http.client.HTTPConnection("127.0.0.1", peltrack_port(), timeout=60)
+        conn = http.client.HTTPConnection("127.0.0.1", saved_port("web_port.txt", 5000), timeout=60)
         try:
             conn.request(self.command, self.path[len("/peltrack"):], body=body, headers=headers)
             r = conn.getresponse()

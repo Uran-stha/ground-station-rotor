@@ -12,3 +12,4 @@ status/
 *.log
 *.lock
 web_port.txt
+control_port.txt

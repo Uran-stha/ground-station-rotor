@@ -35,7 +35,7 @@ def main():
     os.chdir(st.HERE)            # de421.bsp (sun/moon ephemeris, ~17 MB) is downloaded here once
     geo = st.Geo(st.load_station())
     off = geo.off
-    rotor = st.Rotor("localhost", 4533, dry=False)
+    rotor = st.Rotor("localhost", None, dry=False)
     az, el = sun_azel(geo, datetime.now(timezone.utc))
     print("\nSun now: az %.1f  el %.1f   (current AZ_OFFSET %.1f)" % (az, el, off))
     if el < 5:
