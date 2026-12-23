@@ -333,11 +333,10 @@ def main() -> None:
     server = EasyCommServerManager.get_instance()
 
     web_port = next((p for p in WEB_PORTS if port_free(p)), None)
-    if web_port is None:
-        logging.error("No free web port between %d and %d.", WEB_PORTS[0], WEB_PORTS[-1])
-        if server:
-            server.stop()
-        return
+    if web_port is None:                    # all taken: let the system give any free port
+        with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as s:
+            s.bind(("0.0.0.0", 0))
+            web_port = s.getsockname()[1]
     try:
         with open(WEB_PORT_FILE, "w", encoding="ascii") as f:   # rotor-tools/panel.py reads this
             f.write(str(web_port))

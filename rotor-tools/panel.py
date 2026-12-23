@@ -83,14 +83,13 @@ def is_panel(port):
         return False
 
 
-def peltrack_url():
-    """Address of Peltrack's own page (it writes the port it got to web_port.txt)."""
+def peltrack_port():
+    """Port of Peltrack's own page (it writes the port it got to web_port.txt)."""
     try:
         with open(os.path.join(PELTRACK, "web_port.txt"), encoding="ascii") as f:
-            port = int(f.read())
+            return int(f.read())
     except (OSError, ValueError):
-        port = 5000
-    return "http://localhost:%d" % port
+        return 5000
 
 
 def rotctl(cmd, nlines):
@@ -482,7 +481,7 @@ def _status():
     return {
         "time": datetime.now().strftime("%H:%M:%S"),
         "peltrack": pos is not None,
-        "peltrack_url": peltrack_url() if pos is not None else None,
+        "peltrack_url": "/peltrack/" if pos is not None else None,
         "az": pos[0].strip() if pos else None,
         "rotor_az": dash_az(pos),
         "el": pos[1].strip() if pos and len(pos) > 1 else None,
@@ -729,7 +728,7 @@ function showPeltrack(u){if(u!==undefined)pelUrl=u;       // load Peltrack's pag
  const f=document.getElementById('pelframe'),on=document.getElementById('p-peltrack').classList.contains('on'),want=pelUrl&&on?pelUrl:'about:blank';
  if(f.getAttribute('src')!==want)f.setAttribute('src',want);
  f.style.display=pelUrl?'':'none';document.getElementById('peloff').style.display=pelUrl?'none':'';
- const a=document.getElementById('pellink');a.style.display=pelUrl?'':'none';if(pelUrl){a.href=pelUrl;a.textContent='Open in its own tab ('+pelUrl+')'}}
+ const a=document.getElementById('pellink');a.style.display=pelUrl?'':'none';if(pelUrl){a.href=pelUrl;a.textContent='Open in its own tab'}}
 async function refresh(){try{const s=await (await fetch('/status',{signal:AbortSignal.timeout(15000)})).json();fails=0;
  document.getElementById('pdot').style.background=s.peltrack?'var(--ok)':'var(--bad)';
  document.getElementById('pstate').textContent=s.peltrack?'Rotor connected':'Rotor not connected (Peltrack off)';
@@ -775,7 +774,36 @@ class H(BaseHTTPRequestHandler):
         self.end_headers()
         self.wfile.write(data)
 
+    def _peltrack(self, body=None):
+        """Pass /peltrack/... on to Peltrack, so the user needs only the panel's port."""
+        origin = self.headers.get("Origin")
+        if origin and origin.split("://")[-1] != self.headers.get("Host"):
+            return self._send(403, "forbidden", "text/plain")       # blocks other websites
+        headers = {k: v for k, v in self.headers.items()
+                   if k.lower() not in ("connection", "upgrade", "accept-encoding", "content-length")}
+        conn = http.client.HTTPConnection("127.0.0.1", peltrack_port(), timeout=60)
+        try:
+            conn.request(self.command, self.path[len("/peltrack"):], body=body, headers=headers)
+            r = conn.getresponse()
+            data = r.read()
+        except (OSError, http.client.HTTPException):
+            return self._send(502, "Peltrack is not running. Press Start rotor (Peltrack) on Home.", "text/plain")
+        finally:
+            conn.close()
+        try:
+            self.send_response(r.status)
+            for k, v in r.getheaders():
+                if k.lower() not in ("connection", "transfer-encoding", "content-length", "date", "server"):
+                    self.send_header(k, v)
+            self.send_header("Content-Length", str(len(data)))
+            self.end_headers()
+            self.wfile.write(data)
+        except OSError:
+            pass                       # the browser closed the page meanwhile
+
     def do_GET(self):
+        if self.path.startswith("/peltrack/"):
+            return self._peltrack()
         if self.path.split("?")[0] == "/":            # "/?theme=dark" too
             self._send(200, PAGE, "text/html; charset=utf-8")
         elif self.path == "/ping":
@@ -800,6 +828,8 @@ class H(BaseHTTPRequestHandler):
             self._send(404, "not found", "text/plain")
 
     def do_POST(self):
+        if self.path.startswith("/peltrack/"):
+            return self._peltrack(self.rfile.read(min(int(self.headers.get("Content-Length", 0)), 1000000)))
         # custom header = only our own page can post (blocks other websites)
         if self.path != "/api" or self.headers.get("X-Panel") != "1":
             return self._send(403, "forbidden", "text/plain")
@@ -823,17 +853,18 @@ def main():
             print("The panel is already running on port %d. Opening the browser..." % port)
             webbrowser.open("http://localhost:%d" % port)
             return
-    for port in PORTS:
-        if not port_free(port):
+    for port in PORTS + [0]:                 # 0 = all taken: let the system give any free port
+        if port and not port_free(port):
             print("Port %d is used by another program, trying the next one..." % port)
             continue
         try:
             srv = Server(("127.0.0.1", port), H)
+            port = srv.server_address[1]
             break
         except OSError:
             continue
     if srv is None:
-        print("No free port found (tried %d and %d-%d)." % (PORTS[0], PORTS[1], PORTS[-1]))
+        print("No free port found.")
         return
     url = "http://localhost:%d" % port
     print("Control panel: %s   (keep this window open; closing it stops the panel)" % url)
