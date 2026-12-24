@@ -130,3 +130,8 @@ def get_setting(key: str, default: str = "") -> str:
 def set_setting(key: str, value: str) -> None:
     _cache["setting " + key] = {"value": value}
     _write("INSERT OR REPLACE INTO settings VALUES(?,?)", (key, value))
+
+
+def flush() -> None:
+    """Wait until everything is in the file (can take a second: never call it while moving)."""
+    _jobs.join()

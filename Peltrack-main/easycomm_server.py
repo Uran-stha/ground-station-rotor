@@ -167,12 +167,15 @@ class EasyCommServer:
         except OSError as err:
             logging.debug("Client send failed: %s", err)
 
-    def _move_async(self, az: float, el: float, seq: int = 0) -> None:
-        """Run motion under a lock so commands don't overlap."""
+    def _move_async(self, az: float, el: float, seq: int, stops: int) -> None:
+        """Run motion under a lock so commands don't overlap. stops = stop_count() when it was asked."""
         try:
             with self._move_lock:
                 # Latest target wins: while the rotor was silent (power-on self-test) the
                 # tracker may have sent several P's; skip the stale ones.
+                if stops != pelco_commands.stop_count():
+                    logging.info("Dropping goto (AZ=%.1f EL=%.1f): STOP was pressed after it", az, el)
+                    return
                 if seq and seq != self._move_seq:
                     logging.info("Skipping old goto (AZ=%.1f EL=%.1f), a newer one arrived", az, el)
                     return
@@ -252,7 +255,7 @@ class EasyCommServer:
                                 continue
                             self._move_seq += 1
                             threading.Thread(
-                                target=self._move_async, args=(az, el, self._move_seq), daemon=True
+                                target=self._move_async, args=(az, el, self._move_seq, pelco_commands.stop_count()), daemon=True
                             ).start()
                             self._sendline(client_socket, "RPRT 0")
                             continue
@@ -286,7 +289,7 @@ class EasyCommServer:
                             # run motion asynchronously but serialized
                             threading.Thread(
                                 target=self._move_async,
-                                args=(az, el),
+                                args=(az, el, 0, pelco_commands.stop_count()),
                                 daemon=True,
                             ).start()
                             self._sendline(client_socket, "OK")

@@ -25,14 +25,21 @@ Software for a home satellite ground station on Windows. **Peltrack** drives a P
    venv-sat\Scripts\python -m pip install -r requirements.txt
    ```
 6. Put your own latitude, longitude and altitude in `rotor-tools\station.json` (see "Set up for your site").
-7. Switch on the rotor (12 V). Double-click `rotor-tools\0-panel.bat`. It finds a free port and opens the panel in your browser. Press **1. Connect rotor**. The USB adapter is found by itself. The rotor stays still until you press **2. START + park** (see "START, power cuts and the cable"). After connecting, the **Peltrack** tab in the panel shows Peltrack's own page. You only need the panel's address: Peltrack is on the same port at `/peltrack/`.
+7. Switch on the rotor (12 V). Double-click `rotor-tools\0-panel.bat`. It finds a free port and opens the panel in your browser. Press **Connect rotor**. The USB adapter is found by itself. The rotor stays still until you press **START + park** (see "START, power cuts and the cable"). After connecting, the **Peltrack** tab in the panel shows Peltrack's own page. You only need the panel's address: Peltrack is on the same port at `/peltrack/`.
 
 ## START, power cuts and the cable
 
 - Peltrack moves nothing until you press **START + park**. The antenna then goes to its park position by itself. After a power cut it stays still again until you press START. (The rotor's own self-test at power-on is part of the rotor and can still turn it.)
 - The last AZ/EL, the cable turn and a short history are kept in `Peltrack-main\rotor_state.db`. The file is made on your PC and is not part of this repository.
 - Peltrack counts how far the cable is turned and stops at about 180 degrees from straight. If it is not sure, the panel asks you to look at the cable; **Unwind left / right 90°** turns it back.
-- **Settings > Self-test OFF** is experimental. On the real rotor it made the rotor answer AZ 0 / EL 0 after a 12 V off/on, wherever it really pointed. Leave the self-test ON.
+- **Settings > Self-test OFF** keeps the rotor still at power-on, so it does not wind the cable. The rotor then takes the place where it was switched on as its EL 0 and cannot tilt lower than that, so press **Lower to EL 0** on Home and wait for "you can switch the 12 V off now" before you switch it off. Peltrack uses the last saved AZ/EL after that. If the power failed at a higher EL, START is refused until one self-test has run: Self-test ON, 12 V off, 10 s, on. Then you can switch it OFF again. Never turn the rotor by hand while it is off. With EL 0 as the park position the antenna is always ready for it.
+- If AZ or EL gets stuck twice at the same place, Peltrack stops pushing. Look at the rotor, then press STOP to try again.
+
+## Only one tracker at a time
+
+Only one program may drive the rotor (Auto station or Track). A second one refuses to start and says which one is running. If the running one was started outside this panel, for example by a panel window that was closed, the panel's Home page shows it under **Running now** with an **End it** button. The park position is read from Settings each time the antenna parks.
+
+The red **STOP** stops the rotor and also ends the running Tracker or Auto station, so it cannot send the rotor on again. **End Auto station** on the Auto station page does the same, and also ends a test run.
 
 ## Set up for your site
 

@@ -42,6 +42,8 @@ ALIASES = {"ISS": "25544", "SO-50": "27607", "AO-91": "43017", "AO-27": "22825",
 TLE_MAX_AGE_H = 12   # re-download TLEs older than this
 # While a pass is tracked this file holds its LOS (+60 s); park.py --watch won't park then.
 TRACK_LOCK = os.path.join(HERE, "tracking.lock")
+# Held open by the one program that may drive the rotor (see claim_rotor).
+TRACKER_LOCK = os.path.join(HERE, "tracker.lock")
 
 # ---- Where TLEs come from (checked in this order) ----
 #  1. my-tles.txt (next to this file): TLEs you paste in yourself. Used first, never downloaded.
@@ -74,6 +76,60 @@ LOCAL_TZ = datetime.now().astimezone().tzinfo
 
 
 # ---------------------------------------------------------------- config
+_claim = None            # the open lock file: Windows frees it when this program ends, however it ends
+
+
+def _lock_file():
+    """The lock file, locked for us, or (None, who has it)."""
+    fd = os.open(TRACKER_LOCK, os.O_RDWR | os.O_CREAT)
+    try:
+        if os.name == "nt":
+            import msvcrt
+            os.lseek(fd, 1000, os.SEEK_SET)     # lock one byte after the text, so others can read the text
+            msvcrt.locking(fd, msvcrt.LK_NBLCK, 1)
+        else:
+            import fcntl
+            fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        return fd, None
+    except OSError:
+        os.lseek(fd, 0, os.SEEK_SET)
+        try:
+            who = json.loads(os.read(fd, 900).decode("utf-8", "replace"))
+        except (OSError, ValueError):
+            who = {}
+        os.close(fd)
+        return None, {"pid": who.get("pid"), "what": who.get("what", "A tracker"), "since": who.get("since", "?")}
+
+
+def tracker_running():
+    """The tracker / auto station that drives the rotor now: {"pid", "what", "since"}, or None."""
+    for _ in range(3):                  # another program may only be asking the same question
+        fd, who = _lock_file()
+        if fd is not None:
+            os.close(fd)
+            return None
+        time.sleep(0.05)
+    return who
+
+
+def claim_rotor(what):
+    """Only one tracker may drive the rotor: two of them send every move twice and park at different
+    places. Ends this program if another one is already running."""
+    global _claim
+    for _ in range(10):
+        _claim, who = _lock_file()
+        if _claim is not None:
+            break
+        time.sleep(0.2)
+    else:
+        sys.exit("NOT STARTED: %s is already running (since %s). Only one tracker may drive the rotor. "
+                 "End it first: panel > Home > Running now." % (who["what"], who["since"]))
+    os.ftruncate(_claim, 0)
+    os.lseek(_claim, 0, os.SEEK_SET)
+    os.write(_claim, json.dumps({"pid": os.getpid(), "what": what,
+                                 "since": datetime.now().strftime("%d %b %H:%M")}).encode())
+
+
 def load_station():
     if not os.path.exists(STATION_FILE):
         with open(STATION_FILE, "w", encoding="utf-8") as f:
@@ -715,14 +771,19 @@ def plan_wrap(geo, sat, p, min_el=3.0):
 def park_target(geo):
     """(rotor az, el) of the park position from station.json.
     park_az = TRUE azimuth, or null = cable-neutral middle of the rotor range."""
-    st = geo.st
+    st = dict(geo.st)
+    try:                                         # read it again: it may have been changed in Settings
+        new = load_station()
+        st.update({k: new.get(k) for k in ("park_rotor_az", "park_az", "park_el")})
+    except (OSError, ValueError):
+        pass
     if st.get("park_rotor_az") is not None:      # dashboard (rotor) az: unaffected by AZ_OFFSET changes
         r_az = min(max(float(st["park_rotor_az"]), geo.az_min), geo.az_max)
     elif st.get("park_az") is None:
         r_az = (geo.az_min + geo.az_max) / 2.0
     else:
         r_az = min(max(geo.rotor_az(float(st["park_az"])), geo.az_min), geo.az_max)
-    el = min(max(float(st.get("park_el", 2.0)), geo.el_min, float(st.get("min_cmd_el", 2.0))), geo.el_max)
+    el = min(max(float(st.get("park_el", 2.0)), geo.el_min), geo.el_max)     # 0 is fine for parking
     return r_az, el
 
 
@@ -764,6 +825,8 @@ def main():
         return
 
     dry = a.dry or (a.sim and a.port in (None, 4533, control_port()))   # never fast-forward the real rotor
+    if not dry:
+        claim_rotor("Tracker: %s" % sat.name)
     rotor = Rotor(a.host, a.port, dry)
     trk = Tracker(geo, sat, rotor, a.step, a.lead)
     print("Mode: %s.  Ctrl+C to stop.\n" % ("DRY RUN (rotor does not move)" if dry else "REAL - rotor moves"))
