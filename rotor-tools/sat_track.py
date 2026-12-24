@@ -722,7 +722,7 @@ def park_target(geo):
         r_az = (geo.az_min + geo.az_max) / 2.0
     else:
         r_az = min(max(geo.rotor_az(float(st["park_az"])), geo.az_min), geo.az_max)
-    el = min(max(float(st.get("park_el", 2.0)), geo.el_min, float(st.get("min_cmd_el", 2.0))), geo.el_max)
+    el = min(max(float(st.get("park_el", 2.0)), geo.el_min), geo.el_max)     # 0 is fine for parking
     return r_az, el
 
 

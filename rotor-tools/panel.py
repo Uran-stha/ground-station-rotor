@@ -468,8 +468,8 @@ def act(a):
             az, el = float(a["az"]), float(a["el"])
         except (KeyError, ValueError):
             return "Enter AZ and EL as numbers"
-        if not (0 <= az <= 358 and 2 <= el <= 90):
-            return "AZ must be 0..358 and EL 2..90"
+        if not (0 <= az <= 358 and 0 <= el <= 90):
+            return "AZ must be 0..358 and EL 0..90"
         st = load_station()
         st["park_rotor_az"], st["park_el"] = az, el
         st["park_on_power_up"] = bool(a.get("auto", True))

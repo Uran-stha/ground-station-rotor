@@ -451,9 +451,14 @@ def _home_problem() -> str:
     return "" if _home() is not None else NO_HOME
 
 
-def _el_is_zero(el: float) -> bool:
-    """At (almost) EL 0: with the self-test OFF the 12 V may be switched off here."""
-    return el <= _cfg("POSITION_TOLERANCE_DEG", 0.5) + 0.01
+LOW_EL = 2.0        # self-test OFF: a restart up to this EL is still good enough to start from
+
+
+def _el_floor() -> float:
+    """Lowest EL the rotor can reach: with its self-test OFF, the EL it was switched on at."""
+    if rotor_db.get_setting("self_test", "on") != "off":
+        return 0.0
+    return max(0.0, (_home() or (0.0, 0.0))[1] - _cfg("EL_ZERO_RAW", 0.0))
 
 
 def _at_zero(pan: float, tilt: float, within: float = 0.1) -> bool:
@@ -484,7 +489,7 @@ def _true_raw(pan: float, tilt: float) -> Tuple[float, float]:
                                               or abs(_turn(tilt + shift[1], old_tilt)) > 6.0))):
             shift = (saved["raw_pan"], old_tilt)
             rotor_db.set_setting("home", "%.2f,%.2f" % shift)
-            rotor_db.set_setting("home_wait", "" if _el_is_zero(saved["el"]) else "2")
+            rotor_db.set_setting("home_wait", "" if saved["el"] <= LOW_EL else "2")
             logging.info("The rotor restarted at 0/0: using the saved position AZ=%.1f EL=%.1f.",
                          saved["rotor_az"], saved["el"])
     if shift is None:
@@ -701,7 +706,7 @@ def rotor_status() -> Dict[str, Any]:
             "rotor_az": round(az, 2), "el": round(el_phys_to_user(el_phys), 2),
             "cable_deg": round(az - 180.0, 1), "cable_sure": _cable_sure, "cable_why": _cable_why,
             "self_test": rotor_db.get_setting("self_test", "on"),
-            "off_ok": _el_is_zero(el_phys_to_user(el_phys)),
+            "off_ok": el_phys_to_user(el_phys) <= min(LOW_EL, max(1.6, _el_floor() + 0.3)),
             "problem": _home_problem() or next((t for t in (_blocked(i, s[0], (az, el_phys)[i])
                                                 for i, s in list(_stuck.items())) if t), ""),
             "power_lost": rotor_db.last_event("power_lost"), "last": rotor_db.last_position()}
@@ -844,6 +849,10 @@ def _send_command_feedback(
     az_target = _clamp(req_az, AZ_MIN, AZ_MAX)
     el_target = _clamp(req_el, ELEVATION_MIN, ELEVATION_MAX)
     clamped = (az_target != req_az) or (el_target != req_el)
+    floor = el_user_to_phys(_el_floor())
+    el_target = max(el_target, floor)
+    # (not at the true EL 0: pushing the tilt against its end stop can reset the rotor)
+    to_floor = el_target <= floor and _el_floor() > 0.3
 
     def emit(extra: Dict[str, Any]) -> None:
         if update_callback:
@@ -958,6 +967,12 @@ def _send_command_feedback(
                                 _pelco_move_axes(0, _sign(err[i]))
                             _sleep_with_cancel(secs)
                             _stop_motor()
+                if to_floor and pos[1] - el_target > 0.1 and _started and not _cancel_event.is_set():
+                    # Down to the rotor's own zero (it stops there by itself), so that the
+                    # small rest does not add up at every 12 V off / on.
+                    _pelco_move_axes(0, -1)
+                    _sleep_with_cancel(1.0)
+                    _stop_motor()
                 if not _cancel_event.is_set():
                     msg = f"Moved to az={az_target:.1f}, el={el_target:.1f}"
         finally:
