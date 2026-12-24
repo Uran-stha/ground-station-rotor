@@ -39,6 +39,8 @@ Software for a home satellite ground station on Windows. **Peltrack** drives a P
 
 Only one program may drive the rotor (Auto station or Track). A second one refuses to start and says which one is running. If the running one was started outside this panel, for example by a panel window that was closed, the panel's Home page shows it with a **Stop** button. The park position is read from Settings each time the antenna parks.
 
+The red **STOP** stops the rotor and also ends the running Tracker or Auto station, so it cannot send the rotor on again. **Stop AUTO** on the Auto station page does the same, and also ends a test run.
+
 ## Set up for your site
 
 - Put your own latitude, longitude and altitude in `rotor-tools\station.json` (the values there are only a sample).

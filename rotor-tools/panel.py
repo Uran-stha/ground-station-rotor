@@ -173,11 +173,15 @@ def tracking():
         return None
 
 
+def is_test(name):
+    """A dry run / 30x test: it does not move the rotor."""
+    return bool(re.search(r"dry run|test 30x", labels.get(name, "")))
+
+
 def other_tracker():
     """A tracker that drives the rotor but was not started by this panel (e.g. the old panel window
     was closed): {"pid", "what", "since"}, or None."""
-    if any(n in jobs and not finished(n, jobs[n]) and not re.search(r"dry run|test 30x", labels.get(n, ""))
-           for n in ("Tracker", "Auto station")):
+    if any(n in jobs and not finished(n, jobs[n]) and not is_test(n) for n in MOVERS):
         return None                          # it is ours
     return tracker_running()
 
@@ -213,6 +217,7 @@ def job_states():
 
 JOB_LOG_DIR = os.path.join(HERE, "logs")
 OTHER = "Other tracker"
+MOVERS = ("Tracker", "Auto station")     # jobs that drive the rotor during passes
 labels = {}          # name -> what it is doing, e.g. "Tracker: SO-50 (1 pass)"
 last_job = [None]    # the job whose output the page shows
 
@@ -280,13 +285,36 @@ def stop(name):
         if not who or not who["pid"]:
             return "It is not running any more"
         subprocess.run(["taskkill", "/PID", str(who["pid"]), "/T", "/F"], capture_output=True)
+        forget_pass()
         return "%s stopped" % who["what"]
     with jobs_lock:
         p = jobs.get(name)
     if p is None or finished(name, p):
         return "%s is not running" % name
     subprocess.run(["taskkill", "/PID", str(p.pid), "/T", "/F"], capture_output=True)
+    forget_pass()
     return "%s stopped" % name
+
+
+def forget_pass():
+    """A tracker that was closed cannot remove tracking.lock itself; it would block Park for a minute."""
+    if tracker_running() is None:
+        try:
+            os.remove(LOCK)
+        except OSError:
+            pass
+
+
+def stop_all(tests=False):
+    """The red STOP: the rotor first, then every program that would send it on again."""
+    r = rotctl("S", 1)
+    done = []
+    for name in MOVERS + (OTHER,):
+        if name in job_states() and (tests or not is_test(name)):
+            done.append(stop(name))
+    if done:
+        rotctl("S", 1)                       # the tracker may have sent one more move in between
+    return " ".join(x + "." for x in ["Rotor stopped" if r else "Peltrack is not running"] + done)
 
 
 def capture(args, timeout=90):
@@ -384,6 +412,8 @@ def act(a):
         return start_bg("Pluto test", "%s %s --freq %s --out %s --seconds 20" % (
             q(PY), q(os.path.join(HERE, "pluto_rec.py")), f, q(os.path.join(HERE, "recordings", "pluto-test"))),
             "Pluto+ test %s Hz" % f)
+    if kind == "halt":
+        return stop_all(tests=bool(a.get("tests")))
     if kind == "stopjob":
         return stop(str(a.get("name", "")))
     if kind == "passes":
@@ -467,12 +497,10 @@ def act(a):
         if rotctl("P %.2f %.2f" % (new_az, el), 1) is None:
             return "Peltrack is not running."
         return "Moving to true AZ %.1f, EL %.1f" % (new_az, el)
-    if kind in ("park", "goto", "halt", "lower"):
-        if tracking() and kind != "halt":
+    if kind in ("park", "goto", "lower"):
+        if tracking():
             return "A satellite pass is being tracked (%s). Stop the Tracker first." % tracking()["sat"]
-        if kind == "halt":
-            r = rotctl("S", 1)
-        elif kind == "park":
+        if kind == "park":
             geo = geometry()
             r_az, el = park_target(geo)
             true = geo.true_az(r_az)
@@ -641,7 +669,7 @@ a{color:var(--acc)}label{cursor:pointer}
 <div class="main">
  <div class="top"><h2 id="ptitle">Home</h2>
   <span style="margin-left:auto"><span id="pdot" class="dot"></span><span id="pstate">...</span></span>
-  <button class="r sm" title="Stop all rotor movement now" onclick="go({do:'halt'})">STOP</button></div>
+  <button class="r sm" title="Stop the rotor now, and the Tracker or Auto station too" onclick="go({do:'halt'})">STOP</button></div>
  <div id="msg"></div>
 
  <!-- HOME: where the antenna points, next pass, start / park / stop, what is running -->
@@ -663,7 +691,7 @@ a{color:var(--acc)}label{cursor:pointer}
    <div class="jogwrap"><div class="jog">
     <span></span><button title="Up (also arrow key)" onclick="jog('up')">&#9650;</button><span></span>
     <button title="Left / anticlockwise (also arrow key)" onclick="jog('left')">&#9664;</button>
-    <button class="r" title="Stop now" onclick="go({do:'halt'})">&#9632;</button>
+    <button class="r" title="Stop the rotor now, and the Tracker or Auto station too" onclick="go({do:'halt'})">&#9632;</button>
     <button title="Right / clockwise (also arrow key)" onclick="jog('right')">&#9654;</button>
     <span></span><button title="Down (also arrow key)" onclick="jog('down')">&#9660;</button><span></span></div>
    <div><div class="muted">Step size</div>
@@ -683,7 +711,7 @@ a{color:var(--acc)}label{cursor:pointer}
    <button class="g" title="Allow the rotor to move. It then goes to the park position by itself." onclick="startRotor()">2. START + park</button>
    <button class="p" title="Send the antenna to the park position (Settings)" onclick="go({do:'park'})">Park</button>
    <button id="lower" style="display:none" title="Tilt down to EL 0. With the self-test OFF, do this before you switch the 12 V off." onclick="go({do:'lower'})">Lower to EL 0</button>
-   <button class="r" title="Stop all rotor movement now" onclick="go({do:'halt'})">STOP</button>
+   <button class="r" title="Stop the rotor now, and the Tracker or Auto station too" onclick="go({do:'halt'})">STOP</button>
    <div id="offtxt" style="margin-top:6px"></div>
    <div class="muted" style="margin-top:6px">Switch on the rotor 12 V, then 1, then 2. Peltrack moves nothing before START, also after a power cut.
     <span id="cabletxt"></span> <span id="lasttxt"></span></div>
@@ -740,6 +768,7 @@ a{color:var(--acc)}label{cursor:pointer}
   <button title="Show the passes the auto station will track in the next 24 hours" onclick="go({do:'plan'},true)">Today's plan</button>
   <button title="Test: the first pass at 30x speed, rotor does NOT move" onclick="go({do:'auto',mode:'sim'})">Test (rotor still)</button>
   <button class="p" title="Start the auto station: tracks every planned pass by itself, then parks (rotor moves)" onclick="go({do:'auto',mode:'auto'})">Start AUTO</button>
+  <button class="r" title="Stop the auto station (or its test) and the rotor" onclick="go({do:'halt',tests:true})">Stop AUTO</button>
   <pre class="out">Results appear here.</pre><pre class="live" style="display:none"></pre></div></div>
 
  <!-- SETTINGS: park, manual pointing, calibration, radio, Peltrack log -->

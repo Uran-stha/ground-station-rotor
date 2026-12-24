@@ -578,6 +578,11 @@ def is_started() -> bool:
     return _started
 
 
+def stop_count() -> int:
+    """How many times STOP was pressed: a move that was asked before the last one is dropped."""
+    return _stop_count
+
+
 def loss_count() -> int:
     return _loss_count
 
@@ -860,10 +865,13 @@ def _send_command_feedback(
             payload.update(extra)
             update_callback(payload)
 
+    stops = _stop_count
     with _motion_lock:
         if not _started:        # power was lost while this move waited for its turn
             return _refuse(update_callback)
         _cancel_event.clear()
+        if stops != _stop_count:        # STOP was pressed while this move waited for its turn
+            return "Move interrupted"
         emit({"busy": True})
 
         tol = _cfg("POSITION_TOLERANCE_DEG", 0.5)
