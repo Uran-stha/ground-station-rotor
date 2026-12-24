@@ -35,6 +35,10 @@ Software for a home satellite ground station on Windows. **Peltrack** drives a P
 - **Settings > Self-test OFF** keeps the rotor still at power-on, so it does not wind the cable. The rotor then takes the place where it was switched on as its EL 0 and cannot tilt lower than that, so press **Lower to EL 0** on Home and wait for "you can switch the 12 V off now" before you switch it off. Peltrack uses the last saved AZ/EL after that. If the power failed at a higher EL, START is refused until one self-test has run: Self-test ON, 12 V off, 10 s, on. Then you can switch it OFF again. Never turn the rotor by hand while it is off. With EL 0 as the park position the antenna is always ready for it.
 - If AZ or EL gets stuck twice at the same place, Peltrack stops pushing. Look at the rotor, then press STOP to try again.
 
+## Only one tracker at a time
+
+Only one program may drive the rotor (Auto station or Track). A second one refuses to start and says which one is running. If the running one was started outside this panel, for example by a panel window that was closed, the panel's Home page shows it with a **Stop** button. The park position is read from Settings each time the antenna parks.
+
 ## Set up for your site
 
 - Put your own latitude, longitude and altitude in `rotor-tools\station.json` (the values there are only a sample).

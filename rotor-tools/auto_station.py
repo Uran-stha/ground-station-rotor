@@ -380,6 +380,8 @@ def main():
         print_schedule(build_schedule(cfg, geo, log))
         return
 
+    if not a.dry:
+        st.claim_rotor("Auto station")
     log("Auto station started (%s). Ctrl+C to stop." % ("DRY" if a.dry else "REAL"))
     if not a.dry:
         wait_peltrack(log, a.host, a.port)
