@@ -429,7 +429,7 @@ def act(a):
         if rotctl("P %.2f %.2f" % (new_az, el), 1) is None:
             return "Peltrack is not running."
         return "Moving to true AZ %.1f, EL %.1f" % (new_az, el)
-    if kind in ("park", "goto", "halt"):
+    if kind in ("park", "goto", "halt", "lower"):
         if tracking() and kind != "halt":
             return "A satellite pass is being tracked (%s). Stop the Tracker first." % tracking()["sat"]
         if kind == "halt":
@@ -442,6 +442,15 @@ def act(a):
             if r is not None and r[0] != "RPRT -9":
                 return "Park sent: dashboard AZ %.1f, EL %.1f  (true AZ %.1f). The move can take 1-2 min." % (
                     r_az, el, true)
+        elif kind == "lower":     # EL 0, same AZ: the place to switch the 12 V off (self-test OFF)
+            rs = rotor_state()
+            if rs is None:
+                return "Peltrack is not running."
+            geo = geometry()
+            r_az = min(max(rs["rotor_az"], geo.az_min), geo.az_max)
+            r = rotctl("P %.2f 0" % geo.true_az(r_az), 1)
+            if r is not None and r[0] != "RPRT -9":
+                return "Lowering to EL 0. Wait until Home says you can switch the 12 V off."
         else:
             try:
                 az, el = float(a["az"]), float(a["el"])
@@ -635,7 +644,9 @@ a{color:var(--acc)}label{cursor:pointer}
    <button title="Start Peltrack, the program that talks to the rotor. The rotor does not move yet." onclick="go({do:'peltrack'})">1. Connect rotor</button>
    <button class="g" title="Allow the rotor to move. It then goes to the park position by itself." onclick="startRotor()">2. START + park</button>
    <button class="p" title="Send the antenna to the park position (Settings)" onclick="go({do:'park'})">Park</button>
+   <button id="lower" style="display:none" title="Tilt down to EL 0. With the self-test OFF, do this before you switch the 12 V off." onclick="go({do:'lower'})">Lower to EL 0</button>
    <button class="r" title="Stop all rotor movement now" onclick="go({do:'halt'})">STOP</button>
+   <div id="offtxt" style="margin-top:6px"></div>
    <div class="muted" style="margin-top:6px">Switch on the rotor 12 V, then 1, then 2. Peltrack moves nothing before START, also after a power cut.
     <span id="cabletxt"></span> <span id="lasttxt"></span></div>
   </div>
@@ -709,7 +720,7 @@ a{color:var(--acc)}label{cursor:pointer}
     <button title="Correct North with the sun (rotor moves, needs sunshine)" onclick="go({do:'suncal'})">Sun calibration</button>
     <div class="muted">Points at the sun; you correct it until the shadow is a dot.</div></div>
    <div class="card"><h3>Rotor power-on self-test</h3>
-    <div class="muted" style="margin-bottom:6px">The rotor itself turns for 2-5 min at power-on. OFF keeps it still; Peltrack then uses the saved position, so do not turn the rotor by hand while it is off. Last sent: <b id="stval">-</b></div>
+    <div class="muted" style="margin-bottom:6px">The rotor itself turns for 2-5 min at power-on. OFF keeps it still and Peltrack uses the saved AZ/EL. Then always press Home &gt; Lower to EL 0 before you switch the 12 V off, and do not turn the rotor by hand. After a power cut above EL 0 one self-test is needed. Last sent: <b id="stval">-</b></div>
     <button title="Tell the rotor not to move at power-on" onclick="go({do:'selftest',on:false})">Self-test OFF</button>
     <button title="Back to the factory behaviour" onclick="go({do:'selftest',on:true})">Self-test ON</button></div>
    <div class="card"><h3>Cable</h3>
@@ -787,6 +798,10 @@ function showRotor(s){rs=s.rotor;const e=document.getElementById('rstate'),box=d
  else if(!rs.started)set('Rotor is on and waits. It stays still until you press START.','warnc');
  else set('Started. The rotor may move.','okc');
  box.style.display=rs&&rs.online&&!rs.cable_sure?'':'none';
+ const off=!!(rs&&rs.online&&rs.self_test==='off'&&!rs.problem),o=document.getElementById('offtxt');
+ document.getElementById('lower').style.display=off?'':'none';
+ o.textContent=!off?'':(rs.off_ok?'At EL 0: you can switch the 12 V off now.':'Self-test is OFF: do not switch the 12 V off now. Press Lower to EL 0 first.');
+ o.className=off&&rs.off_ok?'okc':'warnc';
  const d=rs?Math.round(rs.cable_deg):0,L=rs&&rs.power_lost;
  document.getElementById('cablewhy').textContent=rs?rs.cable_why:'';
  document.getElementById('cabletxt').textContent=rs&&rs.online&&rs.cable_sure?('Cable: '+(d?Math.abs(d)+'\u00b0 '+(d>0?'right':'left')+' of straight':'straight')+' (limit about 180\u00b0).'):'';

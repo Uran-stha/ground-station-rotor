@@ -415,10 +415,16 @@ def _count_turns(raw: float) -> float:
 # With its self-test OFF the rotor forgets where it is when the 12 V goes off: it answers pan 0,
 # tilt 0 at power-on, wherever it really points (seen on the real rotor, 2026-12-24). The self-test
 # is what finds the true zero. So after such a restart we add the position saved in the database.
+# The rotor also takes that place as its lowest tilt and does not go down from there (seen the same
+# day: switched on at EL 90 it could not come down). So with the self-test OFF the 12 V must be
+# switched off at EL 0; after a restart at a higher EL we refuse START until a self-test has run.
 # Setting "home": "<pan>,<tilt>" = degrees to add to the replies; "" = unknown.
 # Setting "home_wait": "1" = self-test was switched on, the power cycle is still needed.
+#                      "2" = the rotor restarted above EL 0 without its self-test.
 NO_HOME = ("The rotor does not know where it points (it was switched on without its self-test). "
            "Settings > Self-test ON, then switch its 12 V off, wait 10 s, and on again.")
+HIGH_HOME = ("The rotor was switched on at EL %.0f without its self-test, so it cannot tilt lower than "
+             "that. Settings > Self-test ON, then switch its 12 V off, wait 10 s, and on again.")
 WAIT_HOME = ("Self-test is ON now. Switch the rotor's 12 V off, wait 10 s, and on again, so that it "
              "finds its true position.")
 
@@ -440,7 +446,14 @@ def _home_problem() -> str:
         return ""
     if rotor_db.get_setting("home_wait", "") == "1":
         return WAIT_HOME
+    if rotor_db.get_setting("home_wait", "") == "2":
+        return HIGH_HOME % ((_home() or (0.0, 0.0))[1] - _cfg("EL_ZERO_RAW", 0.0))
     return "" if _home() is not None else NO_HOME
+
+
+def _el_is_zero(el: float) -> bool:
+    """At (almost) EL 0: with the self-test OFF the 12 V may be switched off here."""
+    return el <= _cfg("POSITION_TOLERANCE_DEG", 0.5) + 0.01
 
 
 def _at_zero(pan: float, tilt: float, within: float = 0.1) -> bool:
@@ -471,6 +484,7 @@ def _true_raw(pan: float, tilt: float) -> Tuple[float, float]:
                                               or abs(_turn(tilt + shift[1], old_tilt)) > 6.0))):
             shift = (saved["raw_pan"], old_tilt)
             rotor_db.set_setting("home", "%.2f,%.2f" % shift)
+            rotor_db.set_setting("home_wait", "" if _el_is_zero(saved["el"]) else "2")
             logging.info("The rotor restarted at 0/0: using the saved position AZ=%.1f EL=%.1f.",
                          saved["rotor_az"], saved["el"])
     if shift is None:
@@ -537,10 +551,11 @@ def _rotor_lost() -> None:
     _total_az = _last_raw = None
     _stuck.clear()
     # Self-test ON: at the next power-on the rotor finds its true zero by itself.
-    if rotor_db.get_setting("self_test", "on") != "off" and rotor_db.get_setting("home", ""):
-        rotor_db.set_setting("home", "0.00,0.00")
-    if rotor_db.get_setting("home_wait", ""):
-        rotor_db.set_setting("home_wait", "")
+    if rotor_db.get_setting("self_test", "on") != "off":
+        if rotor_db.get_setting("home", ""):
+            rotor_db.set_setting("home", "0.00,0.00")
+        if rotor_db.get_setting("home_wait", ""):
+            rotor_db.set_setting("home_wait", "")
     _last_save = (0.0, 999.0, 999.0)
 
 
@@ -572,7 +587,7 @@ def start_rotor(cable_ok: bool = False, update_callback: UpdateCallback = None) 
         return False, "The rotor is busy moving."
     try:
         if _started:
-            return True, "Already started."
+            return True, "Already started. Press Park to go to the park position."
         pos = read_position()
         if pos is None:
             return False, ("The rotor does not answer yet. Check its 12 V. After power-on its own "
@@ -665,7 +680,7 @@ def set_self_test(on: bool) -> str:
         send_pelco_d(0x00, 0x07 if on else 0x03, 0x00, 105)     # call = on, set = off
     rotor_db.set_setting("self_test", "on" if on else "off")
     rotor_db.event("self_test_" + ("on" if on else "off"))
-    if on and not was_on and home != (0.0, 0.0):
+    if on and not was_on and (home != (0.0, 0.0) or rotor_db.get_setting("home_wait", "") == "2"):
         _started = False
         rotor_db.set_setting("home_wait", "1")
         rotor_db.flush()
@@ -673,8 +688,10 @@ def set_self_test(on: bool) -> str:
     if home is not None:
         rotor_db.set_setting("home", "%.2f,%.2f" % home)
     rotor_db.flush()
-    return ("Sent: self-test at power-on %s. Switch the rotor's 12 V off and on to check it."
-            % ("ON" if on else "OFF"))
+    if on:
+        return "Sent: self-test at power-on ON. Switch the rotor's 12 V off and on to check it."
+    return ("Sent: self-test at power-on OFF. From now on lower the antenna to EL 0 before you switch "
+            "the 12 V off (Home > Lower to EL 0).")
 
 
 def rotor_status() -> Dict[str, Any]:
@@ -684,6 +701,7 @@ def rotor_status() -> Dict[str, Any]:
             "rotor_az": round(az, 2), "el": round(el_phys_to_user(el_phys), 2),
             "cable_deg": round(az - 180.0, 1), "cable_sure": _cable_sure, "cable_why": _cable_why,
             "self_test": rotor_db.get_setting("self_test", "on"),
+            "off_ok": _el_is_zero(el_phys_to_user(el_phys)),
             "problem": _home_problem() or next((t for t in (_blocked(i, s[0], (az, el_phys)[i])
                                                 for i, s in list(_stuck.items())) if t), ""),
             "power_lost": rotor_db.last_event("power_lost"), "last": rotor_db.last_position()}
