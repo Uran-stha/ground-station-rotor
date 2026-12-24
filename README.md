@@ -25,7 +25,14 @@ Software for a home satellite ground station on Windows. **Peltrack** drives a P
    venv-sat\Scripts\python -m pip install -r requirements.txt
    ```
 6. Put your own latitude, longitude and altitude in `rotor-tools\station.json` (see "Set up for your site").
-7. Switch on the rotor (12 V). Double-click `rotor-tools\0-panel.bat`. It finds a free port and opens the panel in your browser. Press **Start rotor (Peltrack)**. The USB adapter is found by itself, and the **Peltrack** tab in the panel shows Peltrack's own page. You only need the panel's address: Peltrack is on the same port at `/peltrack/`.
+7. Switch on the rotor (12 V). Double-click `rotor-tools\0-panel.bat`. It finds a free port and opens the panel in your browser. Press **1. Connect rotor**. The USB adapter is found by itself. The rotor stays still until you press **2. START + park** (see "START, power cuts and the cable"). After connecting, the **Peltrack** tab in the panel shows Peltrack's own page. You only need the panel's address: Peltrack is on the same port at `/peltrack/`.
+
+## START, power cuts and the cable
+
+- Peltrack moves nothing until you press **START + park**. The antenna then goes to its park position by itself. After a power cut it stays still again until you press START. (The rotor's own self-test at power-on is part of the rotor and can still turn it.)
+- The last AZ/EL, the cable turn and a short history are kept in `Peltrack-main\rotor_state.db`. The file is made on your PC and is not part of this repository.
+- Peltrack counts how far the cable is turned and stops at about 180 degrees from straight. If it is not sure, the panel asks you to look at the cable; **Unwind left / right 90°** turns it back.
+- **Settings > Self-test OFF** is experimental. On the real rotor it made the rotor answer AZ 0 / EL 0 after a 12 V off/on, wherever it really pointed. Leave the self-test ON.
 
 ## Set up for your site
 

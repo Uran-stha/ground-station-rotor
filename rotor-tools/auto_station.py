@@ -332,14 +332,19 @@ def do_pass(p, cfg, geo, rotor, log, dry, sim=False):
         if rig:
             rig.close()
         try:
-            trk.park()
+            if not trk.aborted:
+                trk.park()
         except OSError as err:
             log.alert("Could not park: %s" % err)
-    log("=== %s finished, parked." % sc["name"])
+    if trk.aborted:
+        log.alert("%s dropped: the rotor lost power or was not started. Press START in the panel." % sc["name"])
+    else:
+        log("=== %s finished, parked." % sc["name"])
     if f and cfg["decode"].get("enabled") and cfg["decode"].get("command"):
         cmd = cfg["decode"]["command"].format(file=f, freq=int(f0 or 0), sat=sc["name"])
         log("   decode: %s" % cmd)
         subprocess.Popen(cmd, shell=True)
+    return trk.aborted
 
 
 # ---------------------------------------------------------------- main loop
@@ -380,10 +385,11 @@ def main():
         wait_peltrack(log, a.host, a.port)
     rotor = st.Rotor(a.host, a.port, a.dry)
     parked = False
+    dropped = None         # LOS of a pass we gave up: do not pick it again
     try:
         while True:
             cfg = load_config()                       # edits to auto.json apply at the next pass
-            sched = build_schedule(cfg, geo, log)
+            sched = [p for p in build_schedule(cfg, geo, log) if dropped is None or p["aos"] > dropped]
             if not sched:
                 log("No pass in the next 24 h; checking again in 1 hour.")
                 time.sleep(3600)
@@ -402,7 +408,8 @@ def main():
                     wait = (p["aos"] - datetime.now(timezone.utc)).total_seconds() - cfg["pre_position_s"]
             if not a.dry:
                 wait_peltrack(log, a.host, a.port)
-            do_pass(p, cfg, geo, rotor, log, a.dry, a.sim)
+            if do_pass(p, cfg, geo, rotor, log, a.dry, a.sim):
+                dropped = p["los"]
             parked = True
             if a.sim:
                 break

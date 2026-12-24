@@ -13,3 +13,4 @@ status/
 *.lock
 web_port.txt
 control_port.txt
+rotor_state.db*

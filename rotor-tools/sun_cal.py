@@ -45,7 +45,8 @@ def main():
         print("The sun is almost overhead; azimuth is hard to measure. Do it in the morning or late afternoon.")
         return
     input("\nPress Enter and the antenna turns to the sun by itself...")
-    rotor.goto(az, el)
+    if not rotor.goto(az, el):
+        return
     print("Antenna moving... (15-40 s)")
     time.sleep(5)
 
