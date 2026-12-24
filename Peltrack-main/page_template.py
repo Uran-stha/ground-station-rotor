@@ -201,6 +201,7 @@ HTML_PAGE = """
 
         <!-- Primary / safety / return-to -->
         <div class="row">
+          <button type="button" class="btn btn-primary" title="Nothing moves before START. After START the rotor parks by itself." onclick="if(confirm('Look at the rotor cable first: it must not be wound around the mast. OK = START, the rotor moves to park.'))postAction('start')">START + park</button>
           <button type="button" class="btn btn-primary" onclick="postAction('set')">Send</button>
           <button type="button" class="btn btn-neutral" onclick="postAction('reset')">Reset Pos</button>
           <button type="button" class="btn btn-warning" onclick="startCalibration()">Calibrate</button>

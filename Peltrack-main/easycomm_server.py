@@ -4,6 +4,7 @@ Implements a TCP server to receive EasyComm commands (AZ/EL control)
 and forward them to a Pelco-D antenna rotator.
 """
 
+import json
 import socket
 import threading
 import logging
@@ -137,6 +138,27 @@ class EasyCommServer:
 
         return None
 
+    # ------------------ START / cable commands (used by the control panel) ------------------
+    def _panel_command(self, line: str) -> Optional[str]:
+        """Our own commands. Returns the reply (one line), or None if it is not one of them."""
+        parts = line.split()
+        cb = self.update_callback
+        if parts[0] == "\\state":
+            return json.dumps(pelco_commands.rotor_status())
+        if parts[0] == "\\start":              # "\\start cable_ok" = the user looked at the cable
+            ok, msg = pelco_commands.start_rotor("cable_ok" in parts[1:], cb)
+            return ("OK " if ok else "NO ") + msg
+        if parts[0] == "\\cable_wound":
+            return "OK " + pelco_commands.mark_cable_wound()
+        if parts[0] == "\\unwind":
+            try:
+                return "OK " + pelco_commands.unwind_cable(float(parts[1]), cb)
+            except (IndexError, ValueError):
+                return "NO use: \\unwind <degrees>"
+        if parts[0] == "\\selftest" and parts[1:] in (["on"], ["off"]):
+            return "OK " + pelco_commands.set_self_test(parts[1] == "on")
+        return None
+
     # ------------------ Networking ------------------
     def _sendline(self, sock: socket.socket, text: str) -> None:
         try:
@@ -169,6 +191,7 @@ class EasyCommServer:
         with client_socket:
             client_socket.settimeout(3600)  # idle timeout (long, so an idle rotctl prompt is not dropped)
             buffer = ""
+            losses = pelco_commands.loss_count()   # power losses this client knows about
             while True:
                 try:
                     data = client_socket.recv(1024)
@@ -190,7 +213,23 @@ class EasyCommServer:
 
                         cmd_u = line.upper()
                         # position queries come every 1-2 s (tracker, panel): keep them out of the log
-                        (logging.debug if line in ("p", "\\get_pos") else logging.info)("EasyComm: '%s'", line)
+                        (logging.debug if line in ("p", "\\get_pos", "\\state") else logging.info)("EasyComm: '%s'", line)
+
+                        if line.startswith("\\"):
+                            reply = self._panel_command(line)
+                            if reply is not None:
+                                self._sendline(client_socket, reply)
+                                continue
+                        is_move = (line.startswith(("P ", "\\set_pos"))
+                                   or (cmd_u.startswith("AZ") and "EL" in cmd_u))
+                        if is_move and (not pelco_commands.is_started()
+                                        or losses != pelco_commands.loss_count()):
+                            # Not started, or the rotor lost power since this client last asked:
+                            # refuse once, so a tracker drops its pass and the antenna stays parked.
+                            losses = pelco_commands.loss_count()
+                            logging.info("Move refused: not started (or power was lost).")
+                            self._sendline(client_socket, "ERR" if cmd_u.startswith("AZ") else "RPRT -9")
+                            continue
 
                         # --- Hamlib rotctld protocol (what Gpredict speaks) ---
                         if line in ("p", "\\get_pos"):

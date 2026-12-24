@@ -469,12 +469,28 @@ class Rotor:
         a, e = self._cmd("p", 2)
         return float(a), float(e)
 
-    def goto(self, az, el):
+    def renew(self):
+        """Fresh connection before a pass (Peltrack refuses the first move on a connection
+        that is older than the last power loss)."""
         if self.dry:
             return
+        try:
+            self.sock.close()
+            self.connect()
+        except OSError:
+            pass            # _cmd reports it and tries again
+
+    def goto(self, az, el):
+        """True = accepted. False = refused: START not pressed, or the rotor lost power."""
+        if self.dry:
+            return True
         r = self._cmd("P %.2f %.2f" % (az, el), 1)
+        if r[0] == "RPRT -9":
+            print("  ! Rotor not started (or it lost power). It stays still until you press START.")
+            return False
         if r[0] != "RPRT 0":
             print("  ! Peltrack reply: %s" % r[0])
+        return True
 
     def stop(self):
         if not self.dry:
@@ -498,6 +514,7 @@ class Tracker:
         self.last_pos = None
         self.pos_changed_at = 0.0
         self.unwrapped = None          # continuous rotor az of the satellite
+        self.aborted = False           # pass dropped: the rotor lost power / START not pressed
 
     def busy(self, pos):
         """True while Peltrack is still moving to the last target (avoid queueing goto's)."""
@@ -548,7 +565,10 @@ class Tracker:
 
     def send(self, r_az, el, why):
         true = self.geo.true_az(r_az)
-        self.rotor.goto(true, el)
+        if not self.rotor.goto(true, el):
+            self.last_sent = None
+            self.aborted = True
+            return
         self.last_sent = (r_az, el)
         self.sent_at = time.time()
         print("  %s  P %6.1f %5.1f   (rotor az %5.1f)  %s" % (
@@ -560,6 +580,7 @@ class Tracker:
         """Track one pass. simulate=True runs the pass in fast-forward (dry test)."""
         g, st = self.geo, self.geo.st
         self.unwrapped = None
+        self.rotor.renew()
         clock0 = datetime.now(timezone.utc)
         sim_start = p["aos"] - timedelta(seconds=90)
 
@@ -591,6 +612,7 @@ class Tracker:
         az0, el0, _ = g.azel(self.sat, first)
         r, e = self.rotor_target(az0, max(el0, 0.0) if plan["mode"] == "skip_before" else 0.0)
         self.send(r, e, "pre-position (%s)" % ("far side of the wrap point" if plan["mode"] == "skip_before" else "AOS"))
+        self.aborted = False       # not started yet is fine here: START may still come before AOS
         print("  Pass start: %s local, max el %.0f, end %s" % (
             fmt_local(p["aos"]), p["max_el"], fmt_local(p["los"])))
         if not simulate:
@@ -633,6 +655,9 @@ class Tracker:
                     if pos:
                         extra += "  | antenna %.1f %.1f" % pos
                     self.send(r, e, extra)
+                    if self.aborted:
+                        print("  Pass dropped. Press START: the rotor parks, then the next pass is tracked.")
+                        break
             time.sleep(0.05 if simulate else 1.0)
         print("  Pass finished (LOS).")
         try:
@@ -743,10 +768,12 @@ def main():
     trk = Tracker(geo, sat, rotor, a.step, a.lead)
     print("Mode: %s.  Ctrl+C to stop.\n" % ("DRY RUN (rotor does not move)" if dry else "REAL - rotor moves"))
     try:
+        dropped = None         # LOS of a pass we gave up: do not pick it again
         while True:
             ps = geo.passes(sat, 48, a.min_el,
                             start=datetime.now(timezone.utc) - timedelta(minutes=20))
-            ps = [p for p in ps if p["los"] > datetime.now(timezone.utc)]
+            ps = [p for p in ps if p["los"] > datetime.now(timezone.utc)
+                  and (dropped is None or p["aos"] > dropped)]
             if not ps:
                 print("No pass in the next 48 hours.")
                 break
@@ -764,7 +791,10 @@ def main():
                         wait = (p["aos"] - datetime.now(timezone.utc)).total_seconds() - 120
                     print()
             trk.run_pass(p, simulate=a.sim)
-            trk.park()
+            if trk.aborted:
+                dropped = p["los"]
+            else:
+                trk.park()
             if a.once or a.sim:
                 break
             time.sleep(5)

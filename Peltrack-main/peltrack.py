@@ -42,6 +42,7 @@ from pelco_commands import (
     feedback_enabled,
     read_position,
     start_position_poller,
+    start_rotor,
 )
 from easycomm_server import EasyCommServerManager
 from page_template import HTML_PAGE
@@ -244,6 +245,9 @@ def control():
 
         elif action == "horizon":
             msg = set_elevation_neutral(update_callback=socketio_emit_position)
+
+        elif action == "start":      # the page asks the user to look at the cable first
+            _, msg = start_rotor(cable_ok=True, update_callback=socketio_emit_position)
 
         elif action == "stop":
             stop()

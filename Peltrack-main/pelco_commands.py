@@ -17,6 +17,7 @@ from typing import Any, Callable, Dict, Optional, Tuple, Union
 
 import serial
 
+import rotor_db
 from state import RotorState, DEVICE_ADDRESS
 
 # Also write the log to peltrack.log (next to this file) so it can be read after a problem.
@@ -51,6 +52,11 @@ _cancel_event = threading.Event()
 
 __all__ = [
     "init_serial",
+    "start_rotor",
+    "unwind_cable",
+    "mark_cable_wound",
+    "set_self_test",
+    "rotor_status",
     "send_pelco_d",
     "stop",
     "send_command",
@@ -343,15 +349,257 @@ def _raw_to_el(raw: float) -> float:
     return _cfg("EL_FEEDBACK_SIGN", 1.0) * (tilt - _cfg("EL_ZERO_RAW", 0.0))
 
 
+# ------------------- Manual START, last position and cable turns -------------------
+# Rule: when the rotor gets power (or Peltrack starts) nothing moves. The user presses START,
+# then the rotor parks by itself. When the rotor goes silent (power off, self-test, adapter
+# unplugged) START is needed again. STOP always works.
+#
+# Cable: the pan axis has no end stop and its angle reply only says 0..360, so the reply alone
+# cannot show that the cable has gone round twice. We therefore add up every small change.
+# The stored azimuth is that running total: normally AZ_MIN..AZ_MAX, but e.g. 370 if the rotor
+# went past its limit. A move to 20 then turns BACK 350 deg (unwinds) instead of on by 10.
+# "cable_deg" = rotor az - 180: 0 = cable straight, about +-180 = the furthest we allow.
+NOT_STARTED = "Not started: press START first (the rotor stays still until then)."
+LOST_AFTER_MISSES = 3          # silent queries in a row that count as "power lost" (about 2.5-4 s)
+CABLE_MATCH_DEG = 5.0          # angle after power-on may differ this much from the saved one
+
+_started = False               # True after the user pressed START
+_online = False                # the rotor answers position queries
+_last_ok = 0.0                 # time of the last good position reply
+_silent = 0                    # position queries without an answer, in a row
+_loss_count = 0                # goes up at every power loss (easycomm_server uses it)
+_stop_count = 0                # goes up at every STOP (cancels a waiting auto park)
+_total_az: Optional[float] = None    # running azimuth; None = work it out from the database
+_last_raw: Optional[float] = None
+_cable_sure = False
+_cable_why = "The rotor has not answered yet."
+_last_save: Tuple[float, float, float] = (0.0, 999.0, 999.0)      # time, az, el
+
+
+def _turn(a: float, b: float) -> float:
+    """Shortest signed turn from b to a, -180..180."""
+    return (a - b + 180.0) % 360.0 - 180.0
+
+
+def _count_turns(raw: float) -> float:
+    """Raw pan reply -> running azimuth (see above)."""
+    global _total_az, _last_raw, _cable_sure, _cable_why
+    base = _raw_to_az(raw)
+    sign = _cfg("AZ_FEEDBACK_SIGN", 1.0)
+    if _total_az is None or _last_raw is None:      # first reply after power-on / program start
+        saved = rotor_db.last_position()
+        if saved is None:
+            guess, _cable_sure, _cable_why = base, False, "No saved position yet."
+        else:
+            moved = _turn(raw, saved["raw_pan"])
+            guess = saved["rotor_az"] + sign * moved
+            _cable_sure, _cable_why = bool(saved["cable_sure"]), "The cable has not been checked yet."
+            if _cable_sure and abs(moved) > CABLE_MATCH_DEG:
+                _cable_sure = False
+                _cable_why = "AZ is %.0f deg away from the saved position." % abs(moved)
+            elif _cable_sure and rotor_db.get_setting("self_test", "on") != "off":
+                _cable_sure = False
+                _cable_why = "The rotor's power-on self-test may have turned it."
+    else:
+        guess = _total_az + sign * _turn(raw, _last_raw)
+    _total_az = base + 360.0 * round((guess - base) / 360.0)
+    _last_raw = raw
+    return _total_az
+
+
+def _satellite_now() -> str:
+    """Name in tracking.lock while a pass is being tracked, else ''."""
+    try:
+        if time.time() - os.path.getmtime(_TRACK_LOCK) > 60:
+            return ""
+        with open(_TRACK_LOCK, encoding="utf-8") as fh:
+            return fh.read().partition(" ")[2].strip()
+    except OSError:
+        return ""
+
+
+def _save_position(az: float, el_phys: float, force: bool = False) -> None:
+    """Newest position -> database: at most once a second, and only when it changed."""
+    global _last_save
+    now, el = time.time(), el_phys_to_user(el_phys)
+    when, az0, el0 = _last_save
+    changed = abs(az - az0) > 0.05 or abs(el - el0) > 0.05
+    if _last_raw is None or not (force or (changed and now - when >= 1.0)):
+        return
+    _last_save = (now, az, el)
+    rotor_db.save_position(az, (az + _cfg("AZ_OFFSET_DEG", 0.0)) % 360.0, el, _last_raw,
+                           az - 180.0, _cable_sure, _satellite_now())
+
+
+def _rotor_lost() -> None:
+    """The rotor went silent: keep its last position and wait for START."""
+    global _started, _online, _loss_count, _total_az, _last_raw, _last_save
+    if not (_started or _online):
+        return
+    az, el_phys = RotorState.get_position()
+    _save_position(az, el_phys, force=True)
+    sat = _satellite_now()
+    rotor_db.event("power_lost", az, el_phys_to_user(el_phys), ("while tracking " + sat) if sat else "")
+    logging.warning("ROTOR LOST at rotor AZ=%.1f EL=%.1f (saved). It stays still until START.",
+                    az, el_phys_to_user(el_phys))
+    _started = _online = False
+    _loss_count += 1
+    _total_az = _last_raw = None
+    _last_save = (0.0, 999.0, 999.0)
+
+
+def _rotor_back(az: float, el_phys: float) -> None:
+    global _online
+    _online = True
+    _stop_motor()
+    rotor_db.event("power_on", az, el_phys_to_user(el_phys),
+                   "cable ok" if _cable_sure else "check cable: " + _cable_why)
+    logging.info("FEEDBACK BACK (rotor answers again) az=%.2f el=%.2f", az, el_phys)
+    logging.info("Rotor stays still. Waiting for START.")
+
+
+def is_started() -> bool:
+    return _started
+
+
+def loss_count() -> int:
+    return _loss_count
+
+
+def start_rotor(cable_ok: bool = False, update_callback: UpdateCallback = None) -> Tuple[bool, str]:
+    """The user's START: allow movement, then park. cable_ok = the user looked at the cable."""
+    global _started, _online, _total_az, _cable_sure
+    if not feedback_enabled():
+        _started = True
+        return True, "Started (no position feedback, so no auto park)."
+    if not _motion_lock.acquire(timeout=5):
+        return False, "The rotor is busy moving."
+    try:
+        if _started:
+            return True, "Already started."
+        pos = read_position()
+        if pos is None:
+            return False, ("The rotor does not answer yet. Check its 12 V. After power-on its own "
+                           "self-test can take 2-3 minutes; then press START again.")
+        if not _cable_sure:
+            if not cable_ok:
+                return False, "CABLE CHECK: %s Look at the cable first." % _cable_why
+            _cable_sure = True
+            _total_az = _raw_to_az(_last_raw)       # user says: not wound = zero extra turns
+            pos = (_total_az, pos[1])
+            RotorState.set_position(*pos)
+        _started = _online = True
+        _save_position(*pos, force=True)
+        rotor_db.event("start", pos[0], el_phys_to_user(pos[1]))
+        logging.info("START pressed. Rotor AZ=%.1f EL=%.1f.", pos[0], el_phys_to_user(pos[1]))
+    finally:
+        _motion_lock.release()
+    if _park_target() is None:
+        return True, "Started. (Park after START is off in Settings.)"
+    auto_park(update_callback)
+    return True, "Started. The rotor now parks by itself."
+
+
+def mark_cable_wound() -> str:
+    """The user sees that the cable is wound: stop, forget the count, allow unwinding by hand."""
+    global _started, _cable_sure, _cable_why
+    stop()
+    with _motion_lock:
+        _started, _cable_sure, _cable_why = False, False, "You marked the cable as wound."
+        _save_position(*RotorState.get_position(), force=True)
+    return "Stopped. Free the cable with the unwind buttons, then press START."
+
+
+def unwind_cable(degrees: float, update_callback: UpdateCallback = None) -> str:
+    """Turn the pan axis by some degrees (+ right, - left) to free the cable.
+
+    Only while the cable is NOT confirmed: otherwise normal moves already unwind it."""
+    if _cable_sure:
+        return "The cable count is known; normal moves unwind it by themselves."
+    degrees = _clamp(float(degrees), -90.0, 90.0)
+    if abs(degrees) < 1:
+        return "Nothing to turn."
+    with _motion_lock:
+        _cancel_event.clear()
+        pos = read_position()
+        if pos is None:
+            return "The rotor does not answer yet."
+        step, start, t0, misses, why = _sign(degrees), pos[0], time.time(), 0, ""
+        moved_at = (pos[0], t0)
+        coast = _cfg("AZIMUTH_SPEED_DPS", 9.4) * _cfg("FEEDBACK_LEAD_SEC", 0.15)
+        try:
+            while not _cancel_event.is_set() and (pos[0] - start) * step < abs(degrees) - coast:
+                _pelco_move_axes(step, 0)
+                new = read_position()
+                if new is None:
+                    misses += 1
+                    if misses >= 3:
+                        why = " The rotor stopped answering."
+                        break
+                    continue
+                pos, misses = new, 0
+                now = time.time()
+                if abs(pos[0] - moved_at[0]) > 0.2:
+                    moved_at = (pos[0], now)
+                elif now - moved_at[1] > _cfg("FEEDBACK_STALL_SEC", 2.0):
+                    why = " It is stuck."
+                    break
+                if now - t0 > 60:
+                    why = " Timeout."
+                    break
+                if update_callback:
+                    update_callback(None)
+        finally:
+            _stop_motor()
+        return "Turned %.0f deg.%s Look at the cable again." % (pos[0] - start, why)
+
+
+def set_self_test(on: bool) -> str:
+    """Tell the rotor whether to run its self-test at power-on (preset 105 in its manual)."""
+    with _motion_lock:
+        if read_position() is None:
+            return "The rotor does not answer yet, nothing sent."
+        send_pelco_d(0x00, 0x07 if on else 0x03, 0x00, 105)     # call = on, set = off
+    rotor_db.set_setting("self_test", "on" if on else "off")
+    rotor_db.event("self_test_" + ("on" if on else "off"))
+    return ("Sent: self-test at power-on %s. Switch the rotor's 12 V off and on to check it."
+            % ("ON" if on else "OFF"))
+
+
+def rotor_status() -> Dict[str, Any]:
+    """For the control panel."""
+    az, el_phys = RotorState.get_position()
+    return {"started": _started, "online": _online or not feedback_enabled(),
+            "rotor_az": round(az, 2), "el": round(el_phys_to_user(el_phys), 2),
+            "cable_deg": round(az - 180.0, 1), "cable_sure": _cable_sure, "cable_why": _cable_why,
+            "self_test": rotor_db.get_setting("self_test", "on"),
+            "power_lost": rotor_db.last_event("power_lost"), "last": rotor_db.last_position()}
+
+
+def _refuse(update_callback: UpdateCallback) -> str:
+    logging.info(NOT_STARTED)
+    if update_callback:
+        update_callback({"busy": False, "msg": NOT_STARTED})
+    return NOT_STARTED
+
+
 def read_position() -> Optional[Tuple[float, float]]:
     """Ask the rotor where it is; store and return (az, el_phys), or None."""
     pan = _query_angle(0x51, 0x59)
     tilt = _query_angle(0x53, 0x5B)
+    global _silent, _last_ok
     if pan is None or tilt is None:
+        _silent += 1
+        if _silent >= LOST_AFTER_MISSES:    # counted here so that no kind of move can miss it
+            _rotor_lost()                   # (does nothing if already lost)
         return None
-    az = _raw_to_az(pan)
+    if time.time() - _last_ok > 30.0:
+        _rotor_lost()       # nobody watched for a while (the PC slept): power may have been off
+    _silent, _last_ok = 0, time.time()
+    az = _count_turns(pan)
     el_phys = el_user_to_phys(_raw_to_el(tilt))
     RotorState.set_position(az, el_phys)
+    _save_position(az, el_phys)
     return az, el_phys
 
 
@@ -359,9 +607,8 @@ def read_position() -> Optional[Tuple[float, float]]:
 # ------------------------------ Auto park ------------------------------
 # Park position comes from rotor-tools\station.json (same file the satellite tracker uses):
 #   "park_rotor_az": dashboard (rotor) azimuth,  "park_el": elevation,
-#   "park_on_power_up": true/false (default true)
-# Peltrack parks by itself whenever the rotor starts answering: at Peltrack start, and
-# after the rotor was off / reset and has finished its 2-3 min power-on self-test.
+#   "park_on_power_up": true/false (default true) = park by itself after START
+# Nothing moves at power-on. Peltrack parks when the user presses START (start_rotor).
 _STATION_JSON = os.path.join(os.path.dirname(os.path.abspath(__file__)),
                              "..", "rotor-tools", "station.json")
 _TRACK_LOCK = os.path.join(os.path.dirname(_STATION_JSON), "tracking.lock")
@@ -386,37 +633,28 @@ def _park_target() -> Optional[Tuple[float, float]]:
     return rot_az, float(st.get("park_el", 45.0))
 
 
-def _tracking_now() -> bool:
-    """A satellite pass is being tracked (rotor-tools writes tracking.lock with its LOS).
-    The tracker rewrites the file every few seconds; an old file means the tracker
-    was closed or crashed, so we park instead of waiting for nobody."""
-    try:
-        from datetime import datetime, timezone
-        if time.time() - os.path.getmtime(_TRACK_LOCK) > 60:
-            return False
-        with open(_TRACK_LOCK, encoding="utf-8") as fh:
-            until = datetime.fromisoformat(fh.read().split()[0])
-        return until > datetime.now(timezone.utc)
-    except (OSError, ValueError, IndexError):
-        return False
-
-
 def auto_park(update_callback: UpdateCallback = None) -> None:
     """Go to the park position (runs in its own thread, retries while the rotor is silent)."""
+    stops, losses = _stop_count, _loss_count      # STOP or a new power loss ends the retries
+
     def _run() -> None:
-        time.sleep(3)
+        time.sleep(1)
         for attempt in range(1, 6):
             target = _park_target()
             if target is None:
                 return
-            if _tracking_now():
-                logging.info("Auto park: a satellite pass is being tracked, not parking.")
+            if not _started or stops != _stop_count or losses != _loss_count:
+                logging.info("Auto park cancelled.")
                 return
             rot_az, el = target
             logging.info("AUTO PARK -> rotor AZ=%.1f EL=%.1f (try %d)", rot_az, el, attempt)
             msg = send_command(rot_az, el_user_to_phys(el), update_callback=update_callback)
             if msg.startswith("Moved"):
                 logging.info("Auto park done: %s", msg)
+                az_now, el_now = RotorState.get_position()
+                rotor_db.event("parked", az_now, el_phys_to_user(el_now))
+                return
+            if msg == "Move interrupted":
                 return
             time.sleep(20)
         logging.warning("Auto park failed (5 tries). Check the rotor feedback.")
@@ -428,34 +666,28 @@ def start_position_poller(update_callback: UpdateCallback = None,
     def _loop() -> None:
         last: Optional[Tuple[float, float]] = None
         misses = 0
-        lost = True      # True at start: the first good reply after Peltrack starts also parks
         while True:
             # Skip while a move runs; the move loop reads the position itself.
             if _motion_lock.acquire(blocking=False):
                 try:
                     pos = read_position()
+                    if pos is not None and not _online:
+                        _rotor_back(*pos)
+                        if update_callback:
+                            update_callback(NOT_STARTED)
                 finally:
                     _motion_lock.release()
                 if pos is None:
                     misses += 1
                     if misses == 5:
-                        lost = True
                         logging.warning("Rotor does not answer position queries.")
                     if misses % 20 == 5 and _motion_lock.acquire(blocking=False):
                         try:   # every ~10 s while silent: reopen the port and retry
-                            if recover_feedback() is not None:
-                                misses = 0
-                                lost = False
-                                logging.info("FEEDBACK BACK (rotor answers again)")
-                                auto_park(update_callback)
+                            recover_feedback()      # if it answers, the next loop sees it
                         finally:
                             _motion_lock.release()
                 else:
                     misses = 0
-                    if lost:
-                        lost = False
-                        logging.info("FEEDBACK BACK (rotor answers again) az=%.2f el=%.2f", *pos)
-                        auto_park(update_callback)
                     if (last is None or abs(pos[0] - last[0]) > 0.05
                             or abs(pos[1] - last[1]) > 0.05):
                         last = pos
@@ -488,6 +720,8 @@ def _send_command_feedback(
             update_callback(payload)
 
     with _motion_lock:
+        if not _started:        # power was lost while this move waited for its turn
+            return _refuse(update_callback)
         _cancel_event.clear()
         emit({"busy": True})
 
@@ -505,6 +739,8 @@ def _send_command_feedback(
             pos = read_position()
             if pos is None:
                 pos = recover_feedback()
+            if pos is not None and not _started:
+                return _refuse(update_callback)
             if pos is None:
                 msg = "Rotor did not report its position (no feedback reply). Move cancelled."
                 problem = True
@@ -513,7 +749,6 @@ def _send_command_feedback(
             start_err = [abs(targets[i] - pos[i]) for i in range(2)]
             ref = [(pos[i], time.time()) for i in range(2)]  # stall watch
             t0 = time.time()
-            misses = 0
 
             # 1) Coarse: drive both axes, stop each a little before its target.
             while not _cancel_event.is_set():
@@ -526,21 +761,14 @@ def _send_command_feedback(
                     break
                 _pelco_move_axes(dirs[0], dirs[1])
                 new = read_position()
+                if not _started:
+                    # Do not carry on even if the replies return: it may have been a power
+                    # cut, and after a power cut the user must press START.
+                    msg = "Feedback lost (no reply). Rotor stopped. Press START when it is back."
+                    problem = True
+                    break
                 if new is None:
-                    misses += 1
-                    if misses == 3:
-                        _stop_motor()
-                        new = recover_feedback()
-                        if new is not None:
-                            misses = 0
-                            pos = new
-                            continue
-                    if misses >= 3:
-                        msg = "Feedback lost (no reply). Rotor stopped."
-                        problem = True
-                        break
                     continue
-                misses = 0
                 pos = new
                 now = time.time()
                 if now - getattr(_send_command_feedback, "_last_log", 0) > 1.0:
@@ -574,7 +802,7 @@ def _send_command_feedback(
                 for _ in range(4):
                     _sleep_with_cancel(0.3)
                     new = read_position()
-                    if new is None or _cancel_event.is_set():
+                    if new is None or _cancel_event.is_set() or not _started:
                         break
                     pos = new
                     err = [targets[i] - pos[i] for i in range(2)]
@@ -613,6 +841,8 @@ def _stop_motor() -> None:
 
 def stop() -> None:
     """User/emergency STOP: set cancel flag and send stop frame."""
+    global _stop_count
+    _stop_count += 1
     _cancel_event.set()
     _stop_motor()
 
@@ -688,6 +918,8 @@ def send_command(
     update_callback: UpdateCallback = None,
 ) -> str:
     """Move rotor to target az/el with safe axis-staggered timing + stiction handling."""
+    if not _started:
+        return _refuse(update_callback)
     if feedback_enabled():
         return _send_command_feedback(az_target, el_target, update_callback)
     with _motion_lock:
@@ -872,6 +1104,8 @@ def nudge_elevation(
     """Briefly nudge elevation up (+1) or down (-1) for a duration in seconds."""
     if direction not in (-1, 1):
         return "Invalid direction"
+    if not _started:
+        return _refuse(update_callback)
     with _motion_lock:
         # Guard: driving the tilt into its bottom/top end stalls the motor (high
         # current -> supply sags -> rotor resets and goes silent). Refuse there.
@@ -919,7 +1153,25 @@ def nudge_azimuth(
     """Briefly nudge azimuth right (+1) or left (-1) for a duration in seconds."""
     if direction not in (-1, 1):
         return "Invalid direction"
+    if not _started:
+        return _refuse(update_callback)
     with _motion_lock:
+        # Guard: the pan axis has no end stop, so an unlimited nudge would wind up the cable.
+        if feedback_enabled():
+            pos = read_position()
+            room = 0.0
+            if pos is None:
+                msg = "Rotor did not report its position, not nudging (cable safety)."
+            else:
+                room = (AZ_MAX - pos[0]) if direction > 0 else (pos[0] - AZ_MIN)
+                msg = f"AZ {pos[0]:.1f}: cable limit, go the other way."
+            if room <= 0.5:
+                logging.warning(msg)
+                if update_callback:
+                    update_callback({"busy": False, "msg": msg})
+                return msg
+            speed = _get_config_with_default("AZIMUTH_SPEED_DPS", 10.0)
+            duration = min(duration, max(0.05, room / max(speed, 0.1)))
         _cancel_event.clear()
         if update_callback:
             update_callback({"busy": True})
@@ -978,6 +1230,8 @@ def calibrate(update_callback: UpdateCallback = None) -> str:
             update_callback({"busy": False, "msg": msg, "cal_stage": "complete",
                              "cal_progress": 1.0})
         return msg
+    if not _started:
+        return _refuse(update_callback)
     with _motion_lock:
         _cancel_event.clear()
         if update_callback:
@@ -1161,6 +1415,9 @@ def test_elevation_speed(duration: int = 10) -> None:
 
 def run_demo_sequence(update_callback: UpdateCallback = None) -> None:
     """Run a fixed set of positions to demo rotor movement (cancel-aware)."""
+    if not _started:
+        _refuse(update_callback)
+        return
     with _motion_lock:
         _cancel_event.clear()
         if update_callback:

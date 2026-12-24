@@ -92,14 +92,34 @@ def saved_port(name, default):
         return default
 
 
-def rotctl(cmd, nlines):
+NOT_STARTED = "Not started yet: the rotor stays still. Press START + park on Home first."
+
+
+def rotor_state():
+    """Peltrack's START / cable state (dict), or None if Peltrack is off."""
+    r = rotctl("\\state", 1)
+    try:
+        return json.loads(r[0])
+    except (TypeError, ValueError, IndexError):
+        return None
+
+
+def tell(cmd, timeout=3):
+    """One of Peltrack's own commands: 'OK text' / 'NO text' -> text."""
+    r = rotctl(cmd, 1, timeout)
+    if not r or not r[0]:
+        return "Peltrack is not running, or it did not answer. Press 'Connect rotor' on Home."
+    return r[0][3:] if r[0][:3] in ("OK ", "NO ") else "Peltrack answered: " + r[0]
+
+
+def rotctl(cmd, nlines, timeout=3):
     """One command to Peltrack's control port (4533, or the next free one). Returns reply lines or None if Peltrack is off."""
     port = int(ROT_PORT) if ROT_PORT else saved_port("control_port.txt", 4533)
     try:
         with socket.create_connection(("127.0.0.1", port), timeout=2) as s:
             s.sendall((cmd + "\n").encode())
             buf = b""
-            s.settimeout(3)
+            s.settimeout(timeout)
             while buf.count(b"\n") < nlines:
                 chunk = s.recv(1024)
                 if not chunk:
@@ -299,14 +319,22 @@ def act(a):
         return start("Peltrack", q(os.path.join(HERE, "1-start-peltrack.bat")))
     if kind == "track":
         mode = {"dry": " --dry", "real": "", "once": " --once"}.get(a.get("mode"), " --dry")
-        if mode != " --dry" and rotctl("p", 2) is None:
-            return "Peltrack is not running. Press 'Start rotor (Peltrack)' on Home first."
+        if mode != " --dry":
+            rs = rotor_state()
+            if rs is None:
+                return "Peltrack is not running. Press 'Connect rotor' on Home first."
+            if not rs["started"]:
+                return NOT_STARTED
         return start_bg("Tracker", "%s %s track %s%s" % (q(PY), q(os.path.join(HERE, "sat_track.py")), q(sat), mode),
                         "Tracker: %s (%s)" % (sat, {" --dry": "dry run", "": "all passes", " --once": "1 pass"}[mode]))
     if kind == "auto":
         mode = {"auto": "", "dry": " --dry", "sim": " --sim"}.get(a.get("mode"), " --dry")
-        if mode == "" and rotctl("p", 2) is None:
-            return "Peltrack is not running. Press 'Start rotor (Peltrack)' on Home first."
+        if mode == "":
+            rs = rotor_state()
+            if rs is None:
+                return "Peltrack is not running. Press 'Connect rotor' on Home first."
+            if not rs["started"]:
+                return NOT_STARTED
         return start_bg("Auto station", "%s %s%s" % (q(PY), q(os.path.join(HERE, "auto_station.py")), mode),
                         "Auto station (%s)" % {"": "AUTO", " --dry": "dry run", " --sim": "test 30x"}[mode])
     if kind == "suncal":
@@ -360,6 +388,14 @@ def act(a):
         return "my-tles.txt opened in Notepad. Paste TLEs (3 lines each), save, then type the name or NORAD number."
 
     # rotor moves: through Peltrack, like 2-rotctl does
+    if kind == "start":       # the user's START: allow movement, Peltrack then parks
+        return tell("\\start cable_ok" if a.get("cable_ok") else "\\start", 12)
+    if kind == "cable_wound":
+        return tell("\\cable_wound", 12)
+    if kind == "unwind":
+        return tell("\\unwind %d" % (90 if a.get("dir") == "right" else -90), 75)
+    if kind == "selftest":
+        return tell("\\selftest " + ("on" if a.get("on") else "off"), 12)
     if kind == "jog":         # arrow buttons: move a few degrees from where the rotor is now
         if tracking():
             return "A satellite pass is being tracked (%s). Stop the Tracker first." % tracking()["sat"]
@@ -370,15 +406,14 @@ def act(a):
             step = 5.0
         if d not in ("up", "down", "left", "right") or not 0.5 <= step <= 30:
             return "Unknown move"
-        pos = rotctl("p", 2)
-        try:
-            az, el = float(pos[0]), float(pos[1])
-        except (TypeError, ValueError, IndexError):
-            return "Peltrack is not running. Press 'Start rotor (Peltrack)' first."
+        rs = rotor_state()
+        if rs is None:
+            return "Peltrack is not running. Press 'Connect rotor' first."
+        if not rs["started"]:
+            return NOT_STARTED
         geo = geometry()
-        r = geo.rotor_az(az)                 # work on the rotor scale so we never cross the cable stop
-        if r > geo.az_max + 0.5:             # inside the small dead zone (358..360): treat as the max end
-            r = geo.az_max
+        # work on the rotor scale so we never cross the cable stop
+        r, el = min(max(rs["rotor_az"], geo.az_min), geo.az_max), rs["el"]
         if d == "left":
             r -= step
         elif d == "right":
@@ -404,7 +439,7 @@ def act(a):
             r_az, el = park_target(geo)
             true = geo.true_az(r_az)
             r = rotctl("P %.2f %.2f" % (true, el), 1)
-            if r is not None:
+            if r is not None and r[0] != "RPRT -9":
                 return "Park sent: dashboard AZ %.1f, EL %.1f  (true AZ %.1f). The move can take 1-2 min." % (
                     r_az, el, true)
         else:
@@ -415,6 +450,8 @@ def act(a):
             r = rotctl("P %.2f %.2f" % (az, el), 1)
         if r is None:
             return "Peltrack is not running."
+        if r[0] == "RPRT -9":
+            return NOT_STARTED
         return "Sent: %s" % " ".join(r).strip()
 
     if kind == "save_park":
@@ -432,7 +469,7 @@ def act(a):
             json.dump(st, f, indent=2)
             f.write("\n")
         os.replace(tmp, STATION)
-        return "Saved to station.json: park %.1f / %.1f, auto park %s" % (
+        return "Saved to station.json: park %.1f / %.1f, park after START %s" % (
             az, el, "ON" if st["park_on_power_up"] else "OFF")
     return "Unknown action: %s" % kind
 
@@ -489,6 +526,7 @@ def _status():
         "az": pos[0].strip() if pos else None,
         "rotor_az": dash_az(pos),
         "el": pos[1].strip() if pos and len(pos) > 1 else None,
+        "rotor": rotor_state() if pos else None,
         "tracking": tracking(),
         "target": target_now(),
         "jobs": job_states(),
@@ -589,10 +627,17 @@ a{color:var(--acc)}label{cursor:pointer}
      You can also use the arrow keys on this page. Peltrack must be running. The rotor never turns past its cable stop.</div></div></div>
   </div>
   <div class="card"><h3>Rotor</h3>
-   <button class="g" title="Start Peltrack, the program that drives the rotor. Switch on the rotor 12 V first." onclick="go({do:'peltrack'})">Start rotor (Peltrack)</button>
+   <div id="rstate" style="font-weight:600;margin-bottom:8px"></div>
+   <div id="cablebox" style="display:none;margin-bottom:10px"><b class="warnc">Look at the cable: is it wound around the mast?</b> <span class="muted" id="cablewhy"></span><br>
+    <span class="muted">Not wound: press START + park. Wound: turn it back first, 90&deg; at a time.</span><br>
+    <button class="sm" title="Turn 90 degrees left to free the cable" onclick="go({do:'unwind',dir:'left'})">&#9664; Unwind left 90&deg;</button>
+    <button class="sm" title="Turn 90 degrees right to free the cable" onclick="go({do:'unwind',dir:'right'})">Unwind right 90&deg; &#9654;</button></div>
+   <button title="Start Peltrack, the program that talks to the rotor. The rotor does not move yet." onclick="go({do:'peltrack'})">1. Connect rotor</button>
+   <button class="g" title="Allow the rotor to move. It then goes to the park position by itself." onclick="startRotor()">2. START + park</button>
    <button class="p" title="Send the antenna to the park position (Settings)" onclick="go({do:'park'})">Park</button>
    <button class="r" title="Stop all rotor movement now" onclick="go({do:'halt'})">STOP</button>
-   <div class="muted" style="margin-top:6px">Switch on the rotor 12 V first. After start the rotor tests itself for 2-3 minutes, then parks.</div>
+   <div class="muted" style="margin-top:6px">Switch on the rotor 12 V, then 1, then 2. Peltrack moves nothing before START, also after a power cut.
+    <span id="cabletxt"></span> <span id="lasttxt"></span></div>
   </div>
   <div class="card"><h3>What is happening now</h3><div id="trk" style="font-weight:600"></div><div id="jobs" class="muted">-</div>
    <pre class="live" style="display:none"></pre></div>
@@ -600,7 +645,7 @@ a{color:var(--acc)}label{cursor:pointer}
 
  <!-- PELTRACK: its own page, shown inside the panel -->
  <div class="page" id="p-peltrack"><div class="card"><h3>Peltrack</h3>
-  <div id="peloff" class="muted">Peltrack is off. Press Start rotor (Peltrack) on Home first.</div>
+  <div id="peloff" class="muted">Peltrack is off. Press 1. Connect rotor on Home first.</div>
   <a id="pellink" target="_blank" rel="noopener" style="display:none;color:var(--acc)"></a>
   <iframe id="pelframe" title="Peltrack" src="about:blank" style="display:none;width:100%;height:78vh;border:0;margin-top:10px;background:#fff"></iframe>
  </div></div>
@@ -654,7 +699,7 @@ a{color:var(--acc)}label{cursor:pointer}
    <div class="card"><h3>Park position (station.json)</h3>
     <div class="muted" style="margin-bottom:6px">AZ = dashboard AZ (as in Peltrack), EL = true EL</div>
     <input id="paz" placeholder="dashboard AZ"> <input id="pel" placeholder="true EL">
-    <div><label class="muted" title="Park by itself when the rotor gets power"><input type="checkbox" id="pauto" style="width:auto"> auto park at power on</label></div>
+    <div><label class="muted" title="Go to park by itself after you press START"><input type="checkbox" id="pauto" style="width:auto"> park by itself after START</label></div>
     <button title="Save the park position to station.json" onclick="go({do:'save_park',az:v('paz'),el:v('pel'),auto:document.getElementById('pauto').checked})">Save</button></div>
    <div class="card"><h3>Point by hand</h3>
     <div class="muted" style="margin-bottom:6px">True AZ (0 = North, 90 = East), true EL (0 = horizon, 90 = straight up)</div>
@@ -663,6 +708,13 @@ a{color:var(--acc)}label{cursor:pointer}
    <div class="card"><h3>Calibration</h3>
     <button title="Correct North with the sun (rotor moves, needs sunshine)" onclick="go({do:'suncal'})">Sun calibration</button>
     <div class="muted">Points at the sun; you correct it until the shadow is a dot.</div></div>
+   <div class="card"><h3>Rotor power-on self-test</h3>
+    <div class="muted" style="margin-bottom:6px">The rotor itself turns for 2-5 min at power-on. OFF should keep it still (manual: preset 105). Last sent: <b id="stval">-</b></div>
+    <button title="Tell the rotor not to move at power-on" onclick="go({do:'selftest',on:false})">Self-test OFF</button>
+    <button title="Back to the factory behaviour" onclick="go({do:'selftest',on:true})">Self-test ON</button></div>
+   <div class="card"><h3>Cable</h3>
+    <div class="muted" style="margin-bottom:6px">Press this if you see the cable wound around the mast. Then free it with the unwind buttons on Home.</div>
+    <button title="Stops the rotor and shows the unwind buttons on Home" onclick="go({do:'cable_wound'})">Cable is wound</button></div>
    <div class="card"><h3>Radio (Pluto+ SDR)</h3>
     <div class="muted" style="margin-bottom:6px">Frequency in Hz, records 20 s</div>
     <input id="freq" value="436795000" style="width:150px">
@@ -722,6 +774,23 @@ function showTarget(s){const c=document.getElementById('tgtcard'),t=s.target;
  const ea=Math.abs(((+s.az-t.az)%360+540)%360-180),ee=Math.abs(+s.el-t.el),w=Math.max(ea,ee);
  set('aaz',f(s.az));set('ael',f(s.el));set('eaz',f(ea),cls(ea));set('eel',f(ee),cls(ee));
  set('tmsg',w<=2?'Good: pointing on target.':(w<=5?'OK: small error, still inside the beam.':'Big error: rotor lagging or calibration off.'),cls(w))}
+let rs=null;
+function startRotor(){const ask=rs&&!rs.started&&!rs.cable_sure;
+ if(ask&&!confirm('Look at the cable. Is it free (not wound around the mast)?\n\nOK = free: START, the rotor moves to park.\nCancel = do not move.'))return;
+ go({do:'start',cable_ok:!!ask})}
+function showRotor(s){rs=s.rotor;const e=document.getElementById('rstate'),box=document.getElementById('cablebox');
+ const set=(t,c)=>{e.textContent=t;e.className=c};
+ if(!s.peltrack)set('Not connected.','muted');
+ else if(!rs)set('Peltrack is an older version: close its window and press 1. Connect rotor.','badc');
+ else if(!rs.online)set('Rotor does not answer: 12 V off, or its self-test is still running.','badc');
+ else if(!rs.started)set('Rotor is on and waits. It stays still until you press START.','warnc');
+ else set('Started. The rotor may move.','okc');
+ box.style.display=rs&&rs.online&&!rs.cable_sure?'':'none';
+ const d=rs?Math.round(rs.cable_deg):0,L=rs&&rs.power_lost;
+ document.getElementById('cablewhy').textContent=rs?rs.cable_why:'';
+ document.getElementById('cabletxt').textContent=rs&&rs.online&&rs.cable_sure?('Cable: '+(d?Math.abs(d)+'\u00b0 '+(d>0?'right':'left')+' of straight':'straight')+' (limit about 180\u00b0).'):'';
+ document.getElementById('lasttxt').textContent=L?('Last power loss: '+L.at+' at AZ '+Math.round(L.rotor_az)+'\u00b0 (rotor scale), EL '+Math.round(L.el)+'\u00b0'+(L.detail?', '+L.detail:'')+'.'):'';
+ document.getElementById('stval').textContent=rs?rs.self_test.toUpperCase():'-'}
 function jog(d){const r=document.querySelector('input[name=jstep]:checked');go({do:'jog',dir:d,step:r?r.value:5})}
 document.addEventListener('keydown',e=>{if(!document.getElementById('p-home').classList.contains('on'))return;
  if(/INPUT|TEXTAREA|SELECT/.test(document.activeElement.tagName)&&document.activeElement.type!=='radio')return;
@@ -735,15 +804,15 @@ function showPeltrack(u){if(u!==undefined)pelUrl=u;       // load Peltrack's pag
  const a=document.getElementById('pellink');a.style.display=pelUrl?'':'none';if(pelUrl){a.href=pelUrl;a.textContent='Open in its own tab'}}
 async function refresh(){try{const s=await (await fetch('/status',{signal:AbortSignal.timeout(15000)})).json();fails=0;
  document.getElementById('pdot').style.background=s.peltrack?'var(--ok)':'var(--bad)';
- document.getElementById('pstate').textContent=s.peltrack?'Rotor connected':'Rotor not connected (Peltrack off)';
  showPeltrack(s.peltrack_url);
+ document.getElementById('pstate').textContent=!s.peltrack?'Rotor not connected (Peltrack off)':(!s.rotor||s.rotor.online?(s.rotor&&!s.rotor.started?'Rotor on, waiting for START':'Rotor connected'):'Rotor does not answer');
  document.getElementById('az').textContent=s.az!=null?Math.round(s.az)+'\u00b0':'-';
  document.getElementById('azw').textContent=s.az!=null?dirOf(s.az):'';
  document.getElementById('raz').textContent=s.rotor_az!=null?Math.round(s.rotor_az)+'\u00b0':'-';
  document.getElementById('razw').style.display=s.rotor_az!=null?'':'none';
  document.getElementById('el').textContent=s.el!=null?Math.round(s.el)+'\u00b0':'-';
  document.getElementById('elw').textContent=s.el==null?'\u00a0':(+s.el>80?'straight up':(+s.el<5?'horizon':'above the horizon'));
- showTarget(s);
+ showTarget(s);showRotor(s);
  document.getElementById('trk').textContent=s.tracking?('Tracking '+s.tracking.sat+' until '+s.tracking.until):'';
  const j=document.getElementById('jobs');j.innerHTML='';const names=Object.keys(s.jobs);
  if(!names.length)j.textContent=s.tracking?'':'Nothing is running. Start tracking from Track satellite or Auto station.';
@@ -791,7 +860,7 @@ class H(BaseHTTPRequestHandler):
             r = conn.getresponse()
             data = r.read()
         except (OSError, http.client.HTTPException):
-            return self._send(502, "Peltrack is not running. Press Start rotor (Peltrack) on Home.", "text/plain")
+            return self._send(502, "Peltrack is not running. Press 1. Connect rotor on Home.", "text/plain")
         finally:
             conn.close()
         try:
