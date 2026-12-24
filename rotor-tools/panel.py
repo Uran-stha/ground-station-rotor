@@ -18,6 +18,7 @@ import threading
 import time
 import urllib.request
 import webbrowser
+from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime, timedelta, timezone
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
@@ -921,8 +922,11 @@ class Server(ThreadingHTTPServer):
 
 def main():
     srv = None
-    for port in PORTS:
-        if is_panel(port):
+    # Ask all ports at once: on Windows a closed port takes up to 2 s to say so.
+    with ThreadPoolExecutor(len(PORTS)) as pool:
+        running = list(pool.map(is_panel, PORTS))
+    for port, found in zip(PORTS, running):
+        if found:
             print("The panel is already running on port %d. Opening the browser..." % port)
             webbrowser.open("http://localhost:%d" % port)
             return
