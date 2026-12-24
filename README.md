@@ -34,6 +34,10 @@ Software for a home satellite ground station on Windows. **Peltrack** drives a P
 - Peltrack counts how far the cable is turned and stops at about 180 degrees from straight. If it is not sure, the panel asks you to look at the cable; **Unwind left / right 90°** turns it back.
 - **Settings > Self-test OFF** is experimental. On the real rotor it made the rotor answer AZ 0 / EL 0 after a 12 V off/on, wherever it really pointed. Leave the self-test ON.
 
+## Only one tracker at a time
+
+Only one program may drive the rotor (Auto station or Track). A second one refuses to start and says which one is running. If the running one was started outside this panel, for example by a panel window that was closed, the panel's Home page shows it with a **Stop** button. The park position is read from Settings each time the antenna parks.
+
 ## Set up for your site
 
 - Put your own latitude, longitude and altitude in `rotor-tools\station.json` (the values there are only a sample).

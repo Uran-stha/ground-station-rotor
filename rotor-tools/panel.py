@@ -173,6 +173,30 @@ def tracking():
         return None
 
 
+def other_tracker():
+    """A tracker that drives the rotor but was not started by this panel (e.g. the old panel window
+    was closed): {"pid", "what", "since"}, or None."""
+    if any(n in jobs and not finished(n, jobs[n]) and not re.search(r"dry run|test 30x", labels.get(n, ""))
+           for n in ("Tracker", "Auto station")):
+        return None                          # it is ours
+    return tracker_running()
+
+
+def tracker_running():
+    if HERE not in sys.path:
+        sys.path.insert(0, HERE)
+    from sat_track import tracker_running as running
+    return running()
+
+
+def busy_text():
+    """Why no second tracker may start, or ''."""
+    who = tracker_running()
+    return "" if who is None else (
+        "%s is already running (since %s). Only one tracker may drive the rotor: "
+        "press Stop next to it on Home first." % (who["what"], who["since"]))
+
+
 def job_states():
     out = {}
     with jobs_lock:
@@ -181,10 +205,14 @@ def job_states():
                 out[name] = {"pid": p.pid, "label": labels.get(name, name)}
             else:
                 del jobs[name]
+    who = other_tracker()
+    if who:
+        out[OTHER] = {"pid": who["pid"], "label": "%s (since %s, started outside this panel)" % (who["what"], who["since"])}
     return out
 
 
 JOB_LOG_DIR = os.path.join(HERE, "logs")
+OTHER = "Other tracker"
 labels = {}          # name -> what it is doing, e.g. "Tracker: SO-50 (1 pass)"
 last_job = [None]    # the job whose output the page shows
 
@@ -247,6 +275,12 @@ def start(name, cmdline):
 
 
 def stop(name):
+    if name == OTHER:
+        who = other_tracker()
+        if not who or not who["pid"]:
+            return "It is not running any more"
+        subprocess.run(["taskkill", "/PID", str(who["pid"]), "/T", "/F"], capture_output=True)
+        return "%s stopped" % who["what"]
     with jobs_lock:
         p = jobs.get(name)
     if p is None or finished(name, p):
@@ -325,6 +359,8 @@ def act(a):
                 return "Peltrack is not running. Press 'Connect rotor' on Home first."
             if not rs["started"]:
                 return NOT_STARTED
+        if mode != " --dry" and busy_text():
+            return busy_text()
         return start_bg("Tracker", "%s %s track %s%s" % (q(PY), q(os.path.join(HERE, "sat_track.py")), q(sat), mode),
                         "Tracker: %s (%s)" % (sat, {" --dry": "dry run", "": "all passes", " --once": "1 pass"}[mode]))
     if kind == "auto":
@@ -335,6 +371,8 @@ def act(a):
                 return "Peltrack is not running. Press 'Connect rotor' on Home first."
             if not rs["started"]:
                 return NOT_STARTED
+        if mode == "" and busy_text():
+            return busy_text()
         return start_bg("Auto station", "%s %s%s" % (q(PY), q(os.path.join(HERE, "auto_station.py")), mode),
                         "Auto station (%s)" % {"": "AUTO", " --dry": "dry run", " --sim": "test 30x"}[mode])
     if kind == "suncal":
