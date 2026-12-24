@@ -709,7 +709,7 @@ a{color:var(--acc)}label{cursor:pointer}
     <button title="Correct North with the sun (rotor moves, needs sunshine)" onclick="go({do:'suncal'})">Sun calibration</button>
     <div class="muted">Points at the sun; you correct it until the shadow is a dot.</div></div>
    <div class="card"><h3>Rotor power-on self-test</h3>
-    <div class="muted" style="margin-bottom:6px">The rotor itself turns for 2-5 min at power-on. OFF should keep it still (manual: preset 105). Last sent: <b id="stval">-</b></div>
+    <div class="muted" style="margin-bottom:6px">The rotor itself turns for 2-5 min at power-on. OFF keeps it still; Peltrack then uses the saved position, so do not turn the rotor by hand while it is off. Last sent: <b id="stval">-</b></div>
     <button title="Tell the rotor not to move at power-on" onclick="go({do:'selftest',on:false})">Self-test OFF</button>
     <button title="Back to the factory behaviour" onclick="go({do:'selftest',on:true})">Self-test ON</button></div>
    <div class="card"><h3>Cable</h3>
@@ -783,6 +783,7 @@ function showRotor(s){rs=s.rotor;const e=document.getElementById('rstate'),box=d
  if(!s.peltrack)set('Not connected.','muted');
  else if(!rs)set('Peltrack is an older version: close its window and press 1. Connect rotor.','badc');
  else if(!rs.online)set('Rotor does not answer: 12 V off, or its self-test is still running.','badc');
+ else if(rs.problem)set(rs.problem,'badc');
  else if(!rs.started)set('Rotor is on and waits. It stays still until you press START.','warnc');
  else set('Started. The rotor may move.','okc');
  box.style.display=rs&&rs.online&&!rs.cable_sure?'':'none';

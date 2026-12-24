@@ -32,7 +32,8 @@ Software for a home satellite ground station on Windows. **Peltrack** drives a P
 - Peltrack moves nothing until you press **START + park**. The antenna then goes to its park position by itself. After a power cut it stays still again until you press START. (The rotor's own self-test at power-on is part of the rotor and can still turn it.)
 - The last AZ/EL, the cable turn and a short history are kept in `Peltrack-main\rotor_state.db`. The file is made on your PC and is not part of this repository.
 - Peltrack counts how far the cable is turned and stops at about 180 degrees from straight. If it is not sure, the panel asks you to look at the cable; **Unwind left / right 90°** turns it back.
-- **Settings > Self-test OFF** is experimental. On the real rotor it made the rotor answer AZ 0 / EL 0 after a 12 V off/on, wherever it really pointed. Leave the self-test ON.
+- **Settings > Self-test OFF** is experimental. The rotor then answers AZ 0 / EL 0 after a 12 V off/on, wherever it really points, and Peltrack uses the last saved AZ/EL instead. This is tested only on a simulated rotor, so leave the self-test ON for now. Never turn the rotor by hand while it is off. If the shown AZ/EL looks wrong: Self-test ON, 12 V off, 10 s, on.
+- If AZ or EL gets stuck twice at the same place, Peltrack stops pushing. Look at the rotor, then press STOP to try again.
 
 ## Set up for your site
 
