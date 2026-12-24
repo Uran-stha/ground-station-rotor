@@ -1,0 +1,428 @@
+<!DOCTYPE html>
+<html lang="en"><head><meta charset="utf-8"><title>Ground station</title>
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<!-- The control panel's page. panel.py serves it; it talks to panel.py through /status and /api.
+     Colour rule: solid red is only the STOP button. Amber = needs you. Green = ready / safe. Blue = running. -->
+<style>
+:root{--bg:#f3f5f8;--card:#fff;--line:#dde3ea;--line2:#c6cfda;--text:#17212e;--muted:#5b6a7d;--soft:#eef2f6;--pre:#f6f8fa;
+ --acc:#1f5fd0;--acct:#1b55bb;--accs:#e8f0fd;--ok:#157f43;--oks:#e6f5ec;--warn:#9a5b00;--warns:#fdf2dc;--bad:#c62828;--bads:#fdebea;--side:#111c2b;
+ --f:"Segoe UI Variable Text","Segoe UI",system-ui,Arial,sans-serif;--m:"Cascadia Mono",Consolas,monospace}
+.dark{--bg:#0e141c;--card:#161e29;--line:#273241;--line2:#3a4859;--text:#e4eaf1;--muted:#97a6b8;--soft:#202b38;--pre:#0f161f;
+ --acc:#2f6fe0;--acct:#8db6ff;--accs:#182a47;--ok:#5fd08e;--oks:#143021;--warn:#f0b752;--warns:#352a12;--bad:#d63a3a;--bads:#3d1c1e;--side:#0a1018}
+*{box-sizing:border-box}
+body{margin:0;font:14px/1.5 var(--f);background:var(--bg);color:var(--text)}
+svg.i{width:18px;height:18px;fill:none;stroke:currentColor;stroke-width:1.8;stroke-linecap:round;stroke-linejoin:round;flex:none}
+[hidden]{display:none!important}
+
+.side{position:fixed;inset:0 auto 0 0;width:216px;background:var(--side);color:#aebccd;padding:20px 12px 16px;display:flex;flex-direction:column}
+.brand{display:flex;align-items:center;gap:10px;color:#fff;font-size:16px;font-weight:600;padding:0 10px 20px}
+.nav{display:flex;align-items:center;gap:11px;width:100%;padding:10px 12px;margin:1px 0;border:0;border-radius:7px;background:none;color:inherit;font:500 14px var(--f);text-align:left;cursor:pointer}
+.nav:hover{background:#1c2a3d;color:#fff}.nav.on{background:#243650;color:#fff}
+.nav .run{margin-left:auto;width:8px;height:8px;border-radius:50%;background:#6ea3ff}
+.theme{margin-top:auto}
+
+.main{margin-left:216px;padding:0 28px 48px;max-width:1440px}
+.top{position:sticky;top:0;z-index:5;background:var(--bg);display:flex;align-items:center;gap:16px;padding:14px 0 12px}
+.top h1{margin:0;font-size:21px;font-weight:600}
+.clock{margin-left:auto;color:var(--muted);font-variant-numeric:tabular-nums}
+.stop{display:flex;align-items:center;gap:10px;background:var(--bad);color:#fff;border:0;border-radius:8px;padding:9px 20px;font:700 15px var(--f);letter-spacing:.04em;cursor:pointer}
+.stop::before{content:"";width:12px;height:12px;background:#fff;border-radius:2px}.stop:hover{filter:brightness(1.1)}
+
+.banner{display:flex;align-items:center;gap:14px;border:1px solid var(--line);border-radius:10px;padding:13px 18px;margin-bottom:16px;background:var(--card)}
+.banner b{display:block;font-size:16px;font-weight:600}.banner .grow{flex:1;min-width:0}
+.banner .led{width:12px;height:12px;border-radius:50%;background:var(--muted);flex:none}
+.banner.ok{background:var(--oks);border-color:transparent}.ok .led{background:var(--ok)}
+.banner.warn{background:var(--warns);border-color:transparent}.warn .led{background:var(--warn)}
+.banner.bad{background:var(--bads);border-color:transparent}.bad .led{background:var(--bad)}
+.banner.run{background:var(--accs);border-color:transparent}.run .led{background:var(--acc)}
+
+.card{background:var(--card);border:1px solid var(--line);border-radius:10px;padding:18px 20px}
+.card h2{margin:0 0 12px;font-size:15px;font-weight:600}
+.row{display:grid;gap:16px;margin-bottom:16px}
+.r2{grid-template-columns:minmax(0,1.15fr) minmax(0,1fr)}.cols>div{display:grid;gap:16px;align-content:start;min-width:0}.half{grid-template-columns:repeat(2,minmax(0,1fr))}
+.muted{color:var(--muted)}.small{font-size:13px}
+.okc{color:var(--ok)}.warnc{color:var(--warn)}.badc{color:var(--bad)}.dark .badc{color:#ff8b88}
+
+.btn{display:inline-flex;align-items:center;justify-content:center;gap:8px;min-height:38px;padding:7px 15px;border:1px solid var(--line2);border-radius:7px;background:var(--card);color:var(--text);font:600 14px var(--f);cursor:pointer;white-space:nowrap}
+.btn:hover{background:var(--soft)}.btn.p{background:var(--acc);border-color:var(--acc);color:#fff}.btn.p:hover{filter:brightness(1.1)}
+.btn:disabled{opacity:.45;cursor:default;filter:none}
+.btns{display:flex;flex-wrap:wrap;gap:8px}
+:focus-visible{outline:2px solid var(--acc);outline-offset:2px}
+input{height:38px;border:1px solid var(--line2);background:var(--card);color:var(--text);border-radius:7px;padding:0 11px;font:14px var(--f);width:100%}
+input[type=checkbox]{width:17px;height:17px;margin:0;accent-color:var(--acc)}
+.dark input{color-scheme:dark}
+.field{display:block;font-size:13px;color:var(--muted)}.field input{margin-top:4px}
+.fields{display:flex;gap:12px;flex-wrap:wrap;align-items:flex-end;margin-bottom:12px}.fields .field{flex:1;min-width:110px}
+.check{display:flex;align-items:center;gap:8px;cursor:pointer;margin-bottom:14px}
+
+.pos{display:flex;gap:28px;align-items:center;flex-wrap:wrap}
+.sky{width:216px;height:216px;flex:none}.sky .ring{fill:none;stroke:var(--line2)}.sky text{fill:var(--muted);font:600 11px var(--f);text-anchor:middle;dominant-baseline:central}
+.nums{display:grid;grid-template-columns:auto auto;gap:4px 34px}
+.big{font-size:46px;font-weight:600;line-height:1.1;font-variant-numeric:tabular-nums;letter-spacing:-.02em}
+.err{border-top:1px solid var(--line);margin-top:16px;padding-top:14px}
+
+.steps{list-style:none;margin:0;padding:0}
+.steps li{display:grid;grid-template-columns:28px minmax(0,1fr) auto;gap:2px 12px;padding:12px 0;border-top:1px solid var(--line);align-items:center}
+.steps li:first-child{border:0;padding-top:2px}.steps li:last-child{padding-bottom:0}
+.n{width:26px;height:26px;border-radius:50%;border:1.5px solid var(--line2);color:var(--muted);display:grid;place-items:center;font-weight:600;font-size:13px}
+.done .n{background:var(--oks);border-color:transparent;color:var(--ok)}.next .n{background:var(--acc);border-color:var(--acc);color:#fff}
+.steps b{font-weight:600}.wide{grid-column:2/-1}
+.note{border-radius:8px;padding:11px 13px;margin-top:8px;background:var(--warns)}.note.ok{background:var(--oks)}.note b{display:block}
+
+.jogwrap{display:flex;gap:22px;align-items:center;flex-wrap:wrap}
+.jog{display:grid;grid-template-columns:repeat(3,50px);grid-auto-rows:50px;gap:5px}
+.jog .btn{padding:0}.jog span{display:grid;place-items:center;font-weight:600;color:var(--muted)}
+.seg{display:inline-flex;border:1px solid var(--line2);border-radius:7px;overflow:hidden;margin-top:4px}
+.seg input{position:absolute;opacity:0;width:1px;height:1px}
+.seg label span{display:block;padding:7px 14px;cursor:pointer;font-weight:600}.seg label+label span{border-left:1px solid var(--line2)}
+.seg input:checked+span{background:var(--acc);color:#fff}.seg input:focus-visible+span{outline:2px solid var(--acc);outline-offset:-4px}
+.jobrow{display:flex;align-items:center;gap:12px;justify-content:space-between;padding:10px 0;border-top:1px solid var(--line)}.jobrow:first-child{border:0;padding-top:0}
+
+table{border-collapse:collapse;width:100%;font-variant-numeric:tabular-nums}
+th,td{padding:9px 10px 9px 0;border-bottom:1px solid var(--line);text-align:left}th{color:var(--muted);font-weight:500;font-size:13px}tr:last-child td{border-bottom:0}
+pre{font:12.5px/1.55 var(--m);background:var(--pre);border:1px solid var(--line);border-radius:8px;padding:12px 14px;margin:0;max-height:340px;overflow:auto;white-space:pre-wrap;overflow-wrap:anywhere}
+pre+pre{margin-top:10px}
+.page{display:none}.page.on{display:block}
+a{color:var(--acct)}
+
+#msg{position:fixed;right:24px;bottom:24px;z-index:20;max-width:440px;display:flex;gap:12px;align-items:flex-start;background:var(--card);border:1px solid var(--line2);border-radius:10px;padding:13px 16px;box-shadow:0 8px 28px #0003}
+#msg .led{width:10px;height:10px;border-radius:50%;margin-top:6px;flex:none;background:var(--acc)}#msg.ok .led{background:var(--ok)}#msg.warn .led{background:var(--warn)}
+dialog{border:1px solid var(--line2);border-radius:12px;background:var(--card);color:var(--text);padding:22px 24px;max-width:440px}
+dialog::backdrop{background:#0008}dialog h2{margin:0 0 8px;font-size:17px;font-weight:600}dialog p{margin:0 0 18px}dialog .btns{justify-content:flex-end}
+
+@media(max-width:980px){.r2,.half{grid-template-columns:minmax(0,1fr)}}
+@media(max-width:760px){.side{position:static;width:auto;flex-direction:row;flex-wrap:wrap;padding:10px}.brand{width:100%;padding:4px 10px 8px}.nav{width:auto}.theme{margin:0}.main{margin:0;padding:0 14px 40px}.clock{display:none}.stop{margin-left:auto}}
+</style>
+<script>if(location.search.includes('theme=dark')||(localStorage.theme==='dark'&&!location.search.includes('theme=light')))document.documentElement.classList.add('dark')</script>
+</head><body>
+<svg width="0" height="0" style="position:absolute" aria-hidden="true">
+ <symbol id="i-home" viewBox="0 0 24 24"><path d="M4 11l8-7 8 7v8a1 1 0 0 1-1 1h-5v-6h-4v6H5a1 1 0 0 1-1-1z"/></symbol>
+ <symbol id="i-rotor" viewBox="0 0 24 24"><path d="M5 5a10 10 0 0 0 14 14zM12 12l5-5M15 4a5 5 0 0 1 5 5M8 17l-2 4h7"/></symbol>
+ <symbol id="i-pel" viewBox="0 0 24 24"><rect x="3" y="4" width="18" height="12" rx="1.5"/><path d="M8 20h8M12 16v4"/></symbol>
+ <symbol id="i-track" viewBox="0 0 24 24"><circle cx="12" cy="12" r="7"/><path d="M12 2v5M12 17v5M2 12h5M17 12h5"/></symbol>
+ <symbol id="i-report" viewBox="0 0 24 24"><path d="M6 3h8l4 4v14H6zM14 3v4h4M9 12h6M9 16h6"/></symbol>
+ <symbol id="i-auto" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="M12 7v5l3.5 2"/></symbol>
+ <symbol id="i-set" viewBox="0 0 24 24"><path d="M4 7h9M19 7h1M4 17h1M11 17h9"/><circle cx="16" cy="7" r="2.5"/><circle cx="8" cy="17" r="2.5"/></symbol>
+ <symbol id="i-theme" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="M12 3a9 9 0 0 0 0 18z" fill="currentColor"/></symbol>
+ <symbol id="i-up" viewBox="0 0 24 24"><path d="M12 19V5M6 11l6-6 6 6"/></symbol>
+ <symbol id="i-dn" viewBox="0 0 24 24"><path d="M12 5v14M6 13l6 6 6-6"/></symbol>
+ <symbol id="i-lt" viewBox="0 0 24 24"><path d="M19 12H5M11 6l-6 6 6 6"/></symbol>
+ <symbol id="i-rt" viewBox="0 0 24 24"><path d="M5 12h14M13 6l6 6-6 6"/></symbol>
+</svg>
+
+<nav class="side" aria-label="Pages">
+ <div class="brand"><svg class="i"><use href="#i-rotor"/></svg>Ground station</div>
+ <button class="nav" data-p="home"><svg class="i"><use href="#i-home"/></svg><span>Home</span></button>
+ <button class="nav" data-p="track"><svg class="i"><use href="#i-track"/></svg><span>Track satellite</span><i class="run" id="runtrack" title="Tracker is running" hidden></i></button>
+ <button class="nav" data-p="auto"><svg class="i"><use href="#i-auto"/></svg><span>Auto station</span><i class="run" id="runauto" title="Auto station is running" hidden></i></button>
+ <button class="nav" data-p="report"><svg class="i"><use href="#i-report"/></svg><span>Pass report</span></button>
+ <button class="nav" data-p="peltrack"><svg class="i"><use href="#i-pel"/></svg><span>Peltrack</span></button>
+ <button class="nav" data-p="settings"><svg class="i"><use href="#i-set"/></svg><span>Settings</span></button>
+ <button class="nav theme" onclick="toggleTheme()"><svg class="i"><use href="#i-theme"/></svg><span id="themetxt">Dark theme</span></button>
+</nav>
+
+<div class="main">
+ <div class="top"><h1 id="ptitle">Home</h1><span class="clock" id="clock"></span>
+  <button class="stop" title="Stop the rotor now, and the Tracker or Auto station too. On Home: Space or Esc." onclick="go({do:'halt'})">STOP</button></div>
+ <div class="banner" id="banner" role="status"><i class="led"></i><div class="grow"><b id="btitle">Checking the rotor...</b><span id="btext"></span></div>
+  <button class="btn" id="bhome" onclick="show('home')" hidden>Open Home</button></div>
+
+ <!-- HOME -->
+ <div class="page" id="p-home">
+  <div class="row r2 cols"><div>
+   <section class="card"><h2>Antenna direction</h2>
+    <div class="pos">
+     <svg class="sky" viewBox="0 0 220 220" role="img" aria-label="Sky map: centre is straight up, the edge is the horizon">
+      <circle class="ring" cx="110" cy="110" r="90"/><circle class="ring" cx="110" cy="110" r="60" stroke-dasharray="3 4"/><circle class="ring" cx="110" cy="110" r="30" stroke-dasharray="3 4"/>
+      <path class="ring" d="M110 20v180M20 110h180" stroke-dasharray="3 4"/>
+      <text x="110" y="9">N</text><text x="211" y="110">E</text><text x="110" y="211">S</text><text x="9" y="110">W</text>
+      <circle id="skysat" r="9" fill="none" stroke="var(--warn)" stroke-width="2.5" visibility="hidden"/>
+      <g id="skyant" visibility="hidden"><line id="skyline" x1="110" y1="110" stroke="var(--acc)" stroke-width="2.5"/><circle id="skydot" r="6" fill="var(--acc)"/></g>
+     </svg>
+     <div><div class="nums">
+      <div><div class="muted">Azimuth (AZ)</div><div class="big" id="az">-</div><div id="azw" class="muted">&nbsp;</div></div>
+      <div><div class="muted">Elevation (EL)</div><div class="big" id="el">-</div><div id="elw" class="muted">&nbsp;</div></div></div>
+      <div class="muted small" id="razw" style="margin-top:10px" hidden>True AZ. Peltrack shows <span id="raz">-</span> (rotor scale).</div></div>
+    </div>
+    <div class="err" id="tgtcard" hidden>
+     <table><tr><th></th><th>Satellite</th><th>Antenna</th><th>Error</th></tr>
+      <tr><td>AZ</td><td id="taz">-</td><td id="aaz">-</td><td id="eaz">-</td></tr>
+      <tr><td>EL</td><td id="tel">-</td><td id="ael">-</td><td id="eel">-</td></tr></table>
+     <div id="tmsg" style="font-weight:600;margin-top:8px"></div>
+     <div class="muted small">Up to 2&deg; is good. 2-5&deg; is still inside the beam (about &plusmn;7&deg;). Over 5&deg;: the rotor lags, or it needs a sun calibration (Settings).</div>
+    </div>
+   </section>
+   <section class="card"><h2>Move by hand</h2>
+    <div class="jogwrap"><div class="jog">
+     <span></span><button class="btn" title="Up (arrow key)" aria-label="Up" onclick="jog('up')"><svg class="i"><use href="#i-up"/></svg></button><span></span>
+     <button class="btn" title="Left / anticlockwise (arrow key)" aria-label="Left" onclick="jog('left')"><svg class="i"><use href="#i-lt"/></svg></button>
+     <span id="jogstep">5&deg;</span>
+     <button class="btn" title="Right / clockwise (arrow key)" aria-label="Right" onclick="jog('right')"><svg class="i"><use href="#i-rt"/></svg></button>
+     <span></span><button class="btn" title="Down (arrow key)" aria-label="Down" onclick="jog('down')"><svg class="i"><use href="#i-dn"/></svg></button><span></span></div>
+    <div><div class="muted small">Step per press</div>
+     <div class="seg"><label><input type="radio" name="jstep" value="1"><span>1&deg;</span></label><label><input type="radio" name="jstep" value="5" checked><span>5&deg;</span></label><label><input type="radio" name="jstep" value="10"><span>10&deg;</span></label></div>
+     <div class="muted small" style="margin-top:9px;max-width:190px">Arrow keys work too. Space or Esc stops the rotor.</div></div></div></section>
+  </div><div>
+   <section class="card"><h2>Rotor</h2>
+    <ol class="steps">
+     <li id="s1"><span class="n">1</span><div><b>Connect</b><div class="muted small" id="s1t"></div></div>
+      <button class="btn" id="bconnect" title="Start Peltrack, the program that talks to the rotor. The rotor does not move yet." onclick="go({do:'peltrack'})">Connect rotor</button></li>
+     <li id="s2"><span class="n">2</span><div><b>Start</b><div class="muted small" id="s2t"></div></div>
+      <button class="btn" id="bstart" title="Allow the rotor to move. It then goes to the park position by itself." onclick="startRotor()">START + park</button>
+      <div class="wide note" id="cablebox" hidden><b>Look at the cable: is it wound around the mast?</b><span id="cablewhy"></span> If it is free, press START + park. If it is wound, turn it back first, 90&deg; at a time.
+       <div class="btns" style="margin-top:9px"><button class="btn" onclick="go({do:'unwind',dir:'left'})"><svg class="i"><use href="#i-lt"/></svg>Unwind left 90&deg;</button>
+       <button class="btn" onclick="go({do:'unwind',dir:'right'})">Unwind right 90&deg;<svg class="i"><use href="#i-rt"/></svg></button></div></div></li>
+     <li id="s3"><span class="n">3</span><div><b>Park</b><div class="muted small" id="s3t"></div></div>
+      <button class="btn" id="bpark" title="Send the antenna to the park position (Settings)" onclick="go({do:'park'})">Park antenna</button></li>
+     <li id="s4"><span class="n">4</span><div><b>Finish for the day</b><div class="muted small" id="s4t"></div></div>
+      <button class="btn" id="bclose" title="Close Peltrack. AZ/EL is no longer shown and no command reaches the rotor." onclick="disconnect()" hidden>Close Peltrack</button>
+      <div class="wide note" id="offbox" hidden><b id="offtitle"></b><span id="offtxt"></span>
+       <div class="btns" id="lowerrow" style="margin-top:9px"><button class="btn" id="lower" title="Tilt down to EL 0, same AZ" onclick="go({do:'lower'})">Lower to EL 0</button></div></div></li>
+    </ol>
+   </section>
+   <section class="card"><h2>Running now</h2><div id="jobs"></div></section>
+   <section class="card"><h2>Next pass</h2><div class="big" id="nxt">-</div><div id="nxtin" style="font-weight:600"></div><div class="muted" id="nxtw">&nbsp;</div></section>
+  </div></div>
+  <section class="card" id="livecard" hidden><h2 id="livename">Output</h2><pre class="live"></pre></section>
+ </div>
+
+ <!-- PELTRACK: its own page, shown inside the panel -->
+ <div class="page" id="p-peltrack"><section class="card">
+  <div id="peloff" class="muted">Peltrack is off. Press Connect rotor on Home first.</div>
+  <a id="pellink" target="_blank" rel="noopener" hidden>Open in its own tab</a>
+  <iframe id="pelframe" title="Peltrack" src="about:blank" hidden style="width:100%;height:78vh;border:0;margin-top:10px;background:#fff"></iframe>
+ </section></div>
+
+ <!-- TRACK one satellite -->
+ <div class="page" id="p-track"><div class="row r2">
+  <section class="card"><h2>Track one satellite</h2>
+   <ol class="steps">
+    <li class="next"><span class="n">1</span><b>Choose the satellite</b><span></span>
+     <div class="wide"><div class="btns" style="margin-top:6px"><input id="sat" style="flex:1;min-width:150px" aria-label="Satellite name or NORAD number" placeholder="Name or NORAD number, e.g. SO-50">
+      <button class="btn" onclick="loadSat(true)">Search</button>
+      <button class="btn" title="Satellite not found? Open my-tles.txt in Notepad and paste its TLE (3 lines)." onclick="go({do:'mytles'})">Add my own TLE</button></div>
+      <div class="muted small" id="found" style="margin-top:7px">Type a name or NORAD number, then Search.</div></div></li>
+    <li class="next"><span class="n">2</span><b>Check the next pass</b><span></span>
+     <div class="wide"><span class="big" style="font-size:32px" id="tnext">-</span><div class="muted" id="tnextw"></div></div></li>
+    <li class="next"><span class="n">3</span><b>Start tracking</b><span></span>
+     <div class="wide"><div class="btns" style="margin-top:6px">
+      <button class="btn p" title="Track the next pass only, then park. The rotor moves." onclick="go({do:'track',sat:v('sat'),mode:'once'})">Track next pass</button>
+      <button class="btn" title="Track every pass of this satellite until you end it. The rotor moves." onclick="go({do:'track',sat:v('sat'),mode:'real'})">Track all passes</button>
+      <button class="btn" title="Runs the tracker and prints the angles, but the rotor does NOT move" onclick="go({do:'track',sat:v('sat'),mode:'dry'})">Practice, rotor still</button></div></div></li>
+   </ol></section>
+  <section class="card"><h2>Passes in the next 48 hours</h2><div id="plist">-</div></section></div>
+  <section class="card"><h2>Output</h2><pre class="out">Search results and tracker output appear here.</pre><pre class="live" hidden></pre></section>
+ </div>
+
+ <!-- AUTO STATION -->
+ <div class="page" id="p-auto">
+  <section class="card" style="margin-bottom:16px"><div style="display:flex;gap:20px;align-items:center;flex-wrap:wrap">
+   <div style="flex:1;min-width:260px"><h2 style="margin-bottom:2px">Auto station</h2><div class="big" style="font-size:30px" id="astate">Off</div><div class="muted" id="atext" style="margin-top:4px"></div></div>
+   <div class="btns"><button class="btn p" id="bauto" title="Tracks every planned pass by itself, then parks. The rotor moves." onclick="go({do:'auto',mode:'auto'})">Start Auto station</button>
+    <button class="btn" id="bsim" title="The first pass at 30x speed. The rotor does NOT move." onclick="go({do:'auto',mode:'sim'})">Test, rotor still</button>
+    <button class="btn" id="bautoend" title="End the Auto station (or its test) and stop the rotor" onclick="go({do:'halt',tests:true})" hidden>End Auto station</button></div></div></section>
+  <section class="card"><h2>Plan and satellites</h2>
+   <p class="muted" style="margin:0 0 12px">The satellites come from auto.json. When two passes overlap, the higher priority wins.</p>
+   <div class="btns" style="margin-bottom:14px"><button class="btn" title="The passes of the next 24 hours" onclick="plan()">Show the 24 h plan</button>
+    <button class="btn" title="Which satellites are alive, dead or burned up, and which your 437 MHz Yagi can hear" onclick="go({do:'status'},true)">Check satellite status</button></div>
+   <div id="plan"></div><pre class="out" hidden></pre></section>
+  <section class="card" id="alive" style="margin-top:16px" hidden><h2>Output</h2><pre class="live"></pre></section>
+ </div>
+
+ <!-- PASS REPORT -->
+ <div class="page" id="p-report"><section class="card" style="max-width:760px"><h2>Make a pass report (PDF and TLE file)</h2>
+  <p class="muted" style="margin:0 0 14px">Works with the rotor off.</p>
+  <label class="field" style="margin-bottom:10px">Satellites: name or NORAD number, comma between<input id="rsats" value="ISS" placeholder="ISS,SO-50,43017"></label>
+  <label class="check"><input type="checkbox" id="rall" onchange="document.getElementById('rsats').disabled=this.checked">All working UHF satellites instead</label>
+  <div class="fields"><label class="field">First day (empty = now)<input id="rstart" type="date"></label>
+   <label class="field">Days (1-30)<input id="rdays" value="1" inputmode="decimal"></label>
+   <label class="field">Lowest max elevation (&deg;)<input id="rminel" value="5" inputmode="decimal"></label></div>
+  <button class="btn p" id="bpdf" onclick="mkreport()">Make PDF</button>
+  <div id="rlinks" style="margin-top:14px"></div><pre class="out" hidden></pre></section></div>
+
+ <!-- SETTINGS -->
+ <div class="page" id="p-settings"><div class="row half">
+  <section class="card"><h2>Park position</h2>
+   <div class="fields"><label class="field">AZ, as Peltrack shows it<input id="paz" inputmode="decimal"></label><label class="field">EL, 0 = horizon<input id="pel" inputmode="decimal"></label></div>
+   <label class="check"><input type="checkbox" id="pauto">Park by itself after START</label>
+   <button class="btn" onclick="go({do:'save_park',az:v('paz'),el:v('pel'),auto:document.getElementById('pauto').checked})">Save park position</button></section>
+  <section class="card"><h2>Point to a direction</h2>
+   <div class="fields"><label class="field">True AZ, 0 = North, 90 = East<input id="gaz" inputmode="decimal"></label><label class="field">True EL, 90 = straight up<input id="gel" inputmode="decimal"></label></div>
+   <button class="btn" onclick="go({do:'goto',az:v('gaz'),el:v('gel')})">Turn the antenna</button></section>
+  <section class="card"><h2>Self-test at power-on: <span id="stval">-</span></h2>
+   <p class="muted" style="margin:0 0 12px">On: the rotor turns by itself for 2-5 min at power-on. Off: it stays still and Peltrack uses the saved AZ/EL. When it is off, always lower to EL 0 before you switch the 12 V off, and do not turn the rotor by hand. After a power cut above EL 0, one self-test is needed.</p>
+   <div class="btns"><button class="btn" onclick="go({do:'selftest',on:false})">Turn self-test off</button><button class="btn" onclick="go({do:'selftest',on:true})">Turn self-test on</button></div></section>
+  <section class="card"><h2>Cable</h2><p class="muted" style="margin:0 0 6px" id="cabletxt"></p><p class="muted" style="margin:0 0 12px" id="lasttxt"></p>
+   <p class="muted" style="margin:0 0 12px">If you see the cable wound around the mast, press this. The rotor stops, and Home shows the unwind buttons.</p>
+   <button class="btn" onclick="go({do:'cable_wound'})">The cable is wound</button></section>
+  <section class="card"><h2>Sun calibration</h2><p class="muted" style="margin:0 0 12px">Corrects North. The antenna points at the sun and you adjust it until the shadow is a dot. The rotor moves, and it needs sunshine.</p>
+   <button class="btn" onclick="go({do:'suncal'})">Start sun calibration</button></section>
+  <section class="card"><h2>Radio test (Pluto+ SDR)</h2>
+   <div class="fields"><label class="field">Frequency in Hz, records 20 s<input id="freq" value="436795000" inputmode="numeric"></label></div>
+   <button class="btn" onclick="go({do:'pluto',freq:v('freq')})">Record 20 s</button></section></div>
+  <section class="card"><h2>Peltrack log</h2><pre id="log"></pre></section></div>
+</div>
+
+<div id="msg" role="status" hidden><i class="led"></i><span id="msgt"></span></div>
+<dialog id="ask"><form method="dialog"><h2 id="askh"></h2><p id="askp"></p><div class="btns"><button class="btn" value="no">Cancel</button><button class="btn p" value="yes" id="asky"></button></div></form></dialog>
+
+<script>
+const $=id=>document.getElementById(id),v=id=>$(id).value,text=(id,t)=>{if($(id).textContent!==t)$(id).textContent=t},vis=(id,on)=>{$(id).hidden=!on};
+const esc=t=>String(t).replace(/[&<>"']/g,c=>'&#'+c.charCodeAt(0)+';');
+const DIRS=['North','North-east','East','South-east','South','South-west','West','North-west'];
+const dirOf=a=>DIRS[Math.floor(((+a)%360+360+22.5)%360/45)];
+let parkLoaded=false,rs=null,last=null,nextPass=null,fails=0,pelUrl=null;
+function themeText(){text('themetxt',document.documentElement.classList.contains('dark')?'Light theme':'Dark theme')}
+function toggleTheme(){const d=document.documentElement.classList.toggle('dark');localStorage.theme=d?'dark':'light';themeText()}
+function show(p){if(!$('p-'+p))p='home';
+ document.querySelectorAll('.page').forEach(e=>e.classList.toggle('on',e.id==='p-'+p));
+ document.querySelectorAll('.nav[data-p]').forEach(e=>{e.classList.toggle('on',e.dataset.p===p);if(e.dataset.p===p)text('ptitle',e.textContent.trim())});
+ localStorage.page=p;vis('bhome',p!=='home');showPeltrack()}
+document.querySelectorAll('.nav[data-p]').forEach(e=>e.onclick=()=>show(e.dataset.p));
+function say(t,wait){const bad=/\b(not|cannot|unknown|error|already|must|timeout|too long|refused|stuck|enter|end of|cable check|no answer|is being tracked)\b/i.test(t);
+ $('msg').className=wait?'':(bad?'warn':'ok');text('msgt',t);vis('msg',true);clearTimeout(say.t);if(!wait)say.t=setTimeout(()=>vis('msg',false),bad?12000:7000)}
+function ask(h,p,yes){text('askh',h);text('askp',p);text('asky',yes);const d=$('ask');d.returnValue='';d.showModal();
+ return new Promise(r=>d.addEventListener('close',()=>r(d.returnValue==='yes'),{once:true}))}
+function outEl(){return document.querySelector('.page.on .out')||document.querySelector('#p-track .out')}
+async function post(body){const r=await fetch('/api',{method:'POST',headers:{'Content-Type':'application/json','X-Panel':'1'},body:JSON.stringify(body)});return r.text()}
+async function go(body,show){const w=setTimeout(()=>say('Working...',true),350);let t;
+ try{t=await post(body)}catch(e){t='No answer from the panel. Is the 0-panel window still open?'}
+ clearTimeout(w);
+ if(show){const o=outEl();o.hidden=false;o.textContent=t;say('Done. The result is on this page.')}else say(t);refresh();return t}
+const stopjob=n=>go({do:'stopjob',name:n});
+
+// ---- satellite: name, next passes (also shown on Home)
+function passDate(p){const d=new Date(),[h,m]=p.aos.slice(-5).split(':');if(p.day==='Tomorrow')d.setDate(d.getDate()+1);
+ else if(p.day!=='Today'){const[a,b]=p.day.split('-');d.setMonth(a-1,b);if(d<Date.now()-864e5*30)d.setFullYear(d.getFullYear()+1)}
+ d.setHours(h,m,0,0);return d}
+function countdown(){if(!nextPass)return text('nxtin','');const m=Math.round((passDate(nextPass)-Date.now())/6e4);
+ text('nxtin',m<=0?'Passing now, until '+nextPass.los:'in '+(m>=60?Math.floor(m/60)+' h ':'')+m%60+' min')}
+async function loadSat(search){const s=v('sat').trim();if(!s)return;localStorage.sat=s;
+ text('found','Looking up '+s+' ...');
+ let d;try{d=JSON.parse(await post({do:'passinfo',sat:s}))}catch(e){d={error:'No answer'}}
+ if(d.error){text('found',d.error);return}
+ text('found','Found: '+d.name+' \u00b7 NORAD '+d.norad+' \u00b7 TLE '+d.age+' days old');
+ const n=nextPass=d.passes[0],g=d.passes.find(p=>p.max>=10);countdown();
+ text('tnext',n?n.day+' '+n.aos.slice(-5):'None in 48 h');
+ text('tnextw',n?('Until '+n.los+' \u00b7 max '+n.max+'\u00b0 \u00b7 '+n.from+' to '+n.to):'');
+ text('nxt',n?n.aos.slice(-5):'-');
+ $('nxtw').innerHTML=n?(esc(d.name)+' \u00b7 '+n.day+' \u00b7 max '+n.max+'\u00b0'+(n.max<10?' <b class="warnc">Low, hard to hear</b>':'')+
+  (n.max<10&&g?'<br>Next good pass: '+g.day+' '+g.aos+' \u00b7 max '+g.max+'\u00b0':'')):(esc(d.name)+': no pass in 48 h');
+ $('plist').innerHTML=d.passes.length?('<table><tr><th>Start</th><th>End</th><th>Max EL</th><th>Direction</th></tr>'+
+  d.passes.map(p=>'<tr'+(p.max<10?' class="muted" title="Low pass: hard to hear"':'')+'><td>'+p.day+' '+p.aos.slice(-5)+'</td><td>'+p.los+'</td><td>'+p.max+'\u00b0'+(p.max<10?' low':'')+'</td><td>'+p.from+' to '+p.to+'</td></tr>').join('')+'</table>'):'No pass in the next 48 hours.';
+ if(search)go({do:'find',sat:s},true)}
+async function plan(){const t=await go({do:'plan'},true),o=document.querySelector('#p-auto .out');
+ const rows=[...t.matchAll(/^ *(\d\d-\d\d \d\d:\d\d):\d\d +(\d\d:\d\d):\d\d +([\d.]+) +(.+?) +(yes|-) *$/gm)];
+ $('plan').innerHTML=rows.length?'<table><tr><th>Start</th><th>End</th><th>Max EL</th><th>Satellite</th><th>Cable turn</th></tr>'+rows.map(r=>'<tr><td>'+r[1]+'</td><td>'+r[2]+'</td><td>'+Math.round(r[3])+'\u00b0</td><td>'+esc(r[4])+'</td><td>'+(r[5]==='yes'?'Yes':'No')+'</td></tr>').join('')+'</table>':'';
+ o.hidden=rows.length>0}
+async function mkreport(){const L=$('rlinks');L.textContent='Working. This can take a minute.';$('bpdf').disabled=true;
+ let t;try{t=await post({do:'mkreport',sat:v('rsats'),all:$('rall').checked,start:v('rstart'),days:v('rdays'),min_el:v('rminel')})}catch(e){t='No answer from the panel.'}
+ $('bpdf').disabled=false;const o=document.querySelector('#p-report .out');o.textContent=t;
+ const pdf=(t.match(/passes_[A-Za-z0-9_\-]+\.pdf/)||[])[0],tle=(t.match(/passes_[A-Za-z0-9_\-]+\.tle/)||[])[0];
+ o.hidden=!!pdf;
+ if(!pdf){L.textContent='No PDF was made. The reason is below.';return}
+ L.innerHTML='<div class="btns"><a class="btn p" style="text-decoration:none" href="/reports/'+pdf+'">Download PDF</a>'+(tle?'<a class="btn" style="text-decoration:none" href="/reports/'+tle+'">Download TLE</a>':'')+'</div>'}
+
+// ---- antenna direction
+function sky(id,az,el){const r=90*(90-Math.min(90,Math.max(0,+el)))/90,a=az*Math.PI/180,x=110+r*Math.sin(a),y=110-r*Math.cos(a);
+ $(id).setAttribute('cx',x);$(id).setAttribute('cy',y);return[x,y]}
+function showPos(s){const on=s.az!=null&&s.el!=null;
+ text('az',s.az!=null?Math.round(s.az)+'\u00b0':'-');text('azw',s.az!=null?dirOf(s.az):'\u00a0');
+ text('el',s.el!=null?Math.round(s.el)+'\u00b0':'-');text('elw',s.el==null?'\u00a0':(+s.el>80?'Straight up':(+s.el<5?'Horizon':'Above the horizon')));
+ text('raz',s.rotor_az!=null?Math.round(s.rotor_az)+'\u00b0':'-');vis('razw',s.rotor_az!=null);
+ $('skyant').setAttribute('visibility',on?'visible':'hidden');
+ if(on){const[x,y]=sky('skydot',s.az,s.el);$('skyline').setAttribute('x2',x);$('skyline').setAttribute('y2',y)}
+ $('skysat').setAttribute('visibility',s.target?'visible':'hidden');if(s.target)sky('skysat',s.target.az,s.target.el)}
+const cls=e=>e<=2?'okc':(e<=5?'warnc':'badc');
+function showTarget(s){const t=s.target;vis('tgtcard',!!t);if(!t)return;
+ const f=x=>(+x).toFixed(1)+'\u00b0',set=(id,x,k)=>{text(id,x);$(id).className=k||''};
+ set('taz',f(t.az));set('tel',f(t.el));
+ if(s.az==null||s.el==null){['aaz','ael','eaz','eel'].forEach(i=>set(i,'-'));
+  set('tmsg','Rotor not connected: only the satellite is shown.');return}
+ const ea=Math.abs(((+s.az-t.az)%360+540)%360-180),ee=Math.abs(+s.el-t.el),w=Math.max(ea,ee);
+ set('aaz',f(s.az));set('ael',f(s.el));set('eaz',f(ea),cls(ea));set('eel',f(ee),cls(ee));
+ set('tmsg',w<=2?'On target.':(w<=5?'Small error, still inside the beam.':'Big error: the rotor lags, or the calibration is off.'),cls(w))}
+
+// ---- rotor state: one banner for all pages, four steps on Home
+const isTest=l=>/dry run|test 30x/.test(l);
+function movers(s){return Object.entries(s.jobs).filter(([n,j])=>['Tracker','Auto station','Other tracker'].includes(n)&&!isTest(j.label))}
+function autoJob(s){return Object.entries(s.jobs).find(([n,j])=>/^Auto station/.test(j.label))}
+function banner(tone,title,t){$('banner').className='banner '+tone;text('btitle',title);text('btext',t||'')}
+function showBanner(s){const m=movers(s),auto=m.find(([n,j])=>/^Auto station/.test(j.label));
+ if(!s.peltrack)banner('','Rotor not connected','Switch on the 12 V, then press Connect rotor on Home.');
+ else if(!rs)banner('bad','Peltrack is an older version','Close its window, then press Connect rotor on Home.');
+ else if(!rs.online)banner('bad','The rotor does not answer','The 12 V is off, or the rotor is still doing its self-test (2-5 min).');
+ else if(rs.problem)banner('bad','The rotor needs attention',rs.problem);
+ else if(!rs.cable_sure)banner('warn','Check the cable, then press START','The rotor stays still until then.');
+ else if(!rs.started)banner('warn','Waiting for START','The rotor is on and stays still until you press START + park on Home.');
+ else if(s.tracking)banner('run','Tracking '+s.tracking.sat+' until '+s.tracking.until,'The rotor is moving by itself. STOP ends the pass.');
+ else if(auto)banner('run','Auto station is running','The rotor will move by itself at the next pass.'+autoNext(s));
+ else if(m.length)banner('run','Tracker is running','The rotor will move by itself at the next pass.');
+ else banner('ok','Ready','The rotor is started and free to move.')}
+function autoNext(s){const L=s.live&&/^Auto station/.test(s.live.name)?s.live.lines:[],m=L.map(l=>l.match(/Next: (.+) at (\d\d-\d\d) (\d\d:\d\d)/)).filter(Boolean).pop();
+ return m?' Next: '+m[1]+' at '+m[3]+' ('+m[2]+').':''}
+function step(id,state,t){$(id).className=state;text(id+'t',t);$(id).querySelector('.n').textContent=state==='done'?'\u2713':id[1]}
+function showSteps(s){const on=s.peltrack,ans=!!(on&&rs&&rs.online),go=ans&&rs.started,m=movers(s).length>0,pk=s.park;
+ step('s1',on?'done':'next',on?(ans?'Connected, the rotor answers.':'Peltrack is running, but the rotor does not answer.'):'Switch on the 12 V first. The rotor does not move.');
+ vis('bconnect',!on);$('bconnect').className='btn p';
+ step('s2',go?'done':(ans?'next':''),go?'The rotor is allowed to move.':'The rotor stays still until you press this, also after a power cut.');
+ vis('bstart',!go);$('bstart').className='btn'+(ans?' p':'');$('bstart').disabled=!on;
+ step('s3','',pk.az!=null?'Park position: AZ '+pk.az+', EL '+pk.el+' (rotor scale).':'The park position is in Settings.');$('bpark').disabled=!go;
+ const off=!!(ans&&rs.self_test==='off'&&!rs.problem),safe=off&&rs.off_ok&&!m;
+ step('s4','',on?'Switch the 12 V off first, then close Peltrack.':'Nothing to do: Peltrack is closed.');
+ vis('bclose',!!s.jobs.Peltrack);vis('offbox',off);vis('lowerrow',off&&!rs.off_ok&&!m);
+ $('offbox').className='wide note'+(safe?' ok':'');
+ text('offtitle',safe?'You can switch the 12 V off now':'Do not switch the 12 V off yet');
+ text('offtxt',safe?'The antenna is at EL 0.':(m?'A tracker is running and can move the rotor. End it first (Running now).':'The self-test is off, so the antenna must be at EL 0 first.'));
+ vis('cablebox',ans&&!rs.cable_sure);text('cablewhy',rs?rs.cable_why:'');
+ const d=rs?Math.round(rs.cable_deg):0,L=rs&&rs.power_lost;
+ text('cabletxt',ans&&rs.cable_sure?('Now: '+(d?Math.abs(d)+'\u00b0 '+(d>0?'right':'left')+' of straight':'straight')+'. The limit is about 180\u00b0.'):'Not checked yet.');
+ text('lasttxt',L?('Last power loss: '+L.at+' at AZ '+Math.round(L.rotor_az)+'\u00b0 (rotor scale), EL '+Math.round(L.el)+'\u00b0'+(L.detail?', '+L.detail:'')+'.'):'');
+ text('stval',rs?rs.self_test:'not known')}
+async function startRotor(){const a=rs&&!rs.started&&!rs.cable_sure;
+ if(a&&!await ask('Is the cable free?','Look at the mast. If the cable is not wound around it, press START. The rotor then moves to the park position.','Cable is free, START'))return;
+ go({do:'start',cable_ok:!!a})}
+async function disconnect(){const m=last&&movers(last).length;
+ if(await ask('Close Peltrack?',(m?'A tracker is still running and will lose the rotor. ':'')+'AZ and EL will no longer be shown and no command reaches the rotor. Switch the 12 V off first. To use the rotor again, press Connect rotor.','Close Peltrack'))stopjob('Peltrack')}
+const END={'Tracker':'End tracking','Auto station':'End Auto station','Other tracker':'End it','Peltrack':null,'Sun cal':'End calibration','Pluto test':'End test'};
+function showJobs(s){const j=$('jobs');const key=JSON.stringify([s.jobs,s.tracking]);if(j.dataset.k===key)return;j.dataset.k=key;j.innerHTML='';
+ const names=Object.keys(s.jobs).filter(n=>n!=='Peltrack');                    // Peltrack has its own button in step 4
+ if(!names.length){j.className='muted';j.textContent=s.tracking?'Tracking '+s.tracking.sat+' until '+s.tracking.until+'.':'No tracker is running. Start one from Track satellite or Auto station.';return}
+ j.className='';
+ names.forEach(n=>{const d=document.createElement('div'),t=document.createElement('span'),b=document.createElement('button');d.className='jobrow';
+  t.textContent=s.jobs[n].label;b.className='btn';b.textContent=END[n]||'End';b.onclick=()=>stopjob(n);d.append(t,b);j.append(d)})}
+function showAuto(s){const a=autoJob(s),test=a&&isTest(a[1].label);
+ vis('runauto',!!a);vis('runtrack',Object.values(s.jobs).some(j=>/^Tracker/.test(j.label)));
+ text('astate',!a?'Off':(test?'Test is running':'Running'));$('astate').className='big '+(a?'okc':'');
+ text('atext',!a?'When it runs, it tracks every planned pass by itself and parks the antenna in between.':(test?'The rotor stays still during the test.':'The rotor moves by itself at each pass.'+autoNext(s)));
+ vis('bauto',!a);vis('bsim',!a);vis('bautoend',!!a);text('bautoend',test?'End test':'End Auto station')}
+function showLive(s){const on=!!s.live;document.querySelectorAll('.live').forEach(L=>{L.hidden=!on;if(!on)return;
+  const t=s.live.lines.join('\n')||'Starting...';if(L.textContent===t)return;
+  const atEnd=L.scrollTop+L.clientHeight>=L.scrollHeight-20;L.textContent=t;if(atEnd)L.scrollTop=L.scrollHeight});
+ vis('livecard',on);vis('alive',on);if(on)text('livename','Output: '+s.live.name)}
+
+function jog(d){const r=document.querySelector('input[name=jstep]:checked');go({do:'jog',dir:d,step:r?r.value:5})}
+document.querySelectorAll('input[name=jstep]').forEach(r=>r.onchange=()=>text('jogstep',r.value+'\u00b0'));
+document.addEventListener('keydown',e=>{if($('ask').open||!$('p-home').classList.contains('on'))return;
+ if(/INPUT|TEXTAREA|SELECT/.test(document.activeElement.tagName)&&document.activeElement.type!=='radio')return;
+ const k={ArrowUp:'up',ArrowDown:'down',ArrowLeft:'left',ArrowRight:'right'}[e.key];
+ if(k){e.preventDefault();if(!e.repeat)jog(k)} else if(e.key===' '||e.key==='Escape'){e.preventDefault();go({do:'halt'})}});
+function showPeltrack(u){if(u!==undefined)pelUrl=u;       // load Peltrack's page only while its tab is open
+ const f=$('pelframe'),want=pelUrl&&$('p-peltrack').classList.contains('on')?pelUrl:'about:blank';
+ if(f.getAttribute('src')!==want)f.setAttribute('src',want);
+ f.hidden=$('pellink').hidden=!pelUrl;$('peloff').hidden=!!pelUrl;if(pelUrl)$('pellink').href=pelUrl}
+
+async function refresh(){try{const s=await (await fetch('/status',{signal:AbortSignal.timeout(15000)})).json();fails=0;last=s;rs=s.rotor;
+ showPeltrack(s.peltrack_url);text('clock',s.time);
+ showBanner(s);showPos(s);showTarget(s);showSteps(s);showJobs(s);showAuto(s);showLive(s);countdown();
+ if(!parkLoaded&&s.park.az!=null){$('paz').value=s.park.az;$('pel').value=s.park.el??'';$('pauto').checked=!!s.park.auto;parkLoaded=true}
+ text('log',s.log.join('\n'));
+ }catch(e){console.log(e);
+ // one slow answer is normal (e.g. while a satellite is looked up); warn only after 3 misses in a row
+ if(++fails>=3)banner('bad','No answer from the panel','Is the 0-panel window still open? The numbers on this page are old.')}}
+themeText();$('sat').value=localStorage.sat||'SO-50';
+$('sat').addEventListener('keydown',e=>{if(e.key==='Enter')loadSat(true)});
+show(location.hash.slice(1)||localStorage.page||'home');   // #track opens that page
+loadSat(false);setInterval(()=>loadSat(false),300000);
+refresh();setInterval(refresh,2000);
+</script></body></html>

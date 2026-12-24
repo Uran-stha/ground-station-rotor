@@ -25,7 +25,7 @@ Software for a home satellite ground station on Windows. **Peltrack** drives a P
    venv-sat\Scripts\python -m pip install -r requirements.txt
    ```
 6. Put your own latitude, longitude and altitude in `rotor-tools\station.json` (see "Set up for your site").
-7. Switch on the rotor (12 V). Double-click `rotor-tools\0-panel.bat`. It finds a free port and opens the panel in your browser. Press **1. Connect rotor**. The USB adapter is found by itself. The rotor stays still until you press **2. START + park** (see "START, power cuts and the cable"). After connecting, the **Peltrack** tab in the panel shows Peltrack's own page. You only need the panel's address: Peltrack is on the same port at `/peltrack/`.
+7. Switch on the rotor (12 V). Double-click `rotor-tools\0-panel.bat`. It finds a free port and opens the panel in your browser. Press **Connect rotor**. The USB adapter is found by itself. The rotor stays still until you press **START + park** (see "START, power cuts and the cable"). After connecting, the **Peltrack** tab in the panel shows Peltrack's own page. You only need the panel's address: Peltrack is on the same port at `/peltrack/`.
 
 ## START, power cuts and the cable
 
@@ -37,9 +37,9 @@ Software for a home satellite ground station on Windows. **Peltrack** drives a P
 
 ## Only one tracker at a time
 
-Only one program may drive the rotor (Auto station or Track). A second one refuses to start and says which one is running. If the running one was started outside this panel, for example by a panel window that was closed, the panel's Home page shows it with a **Stop** button. The park position is read from Settings each time the antenna parks.
+Only one program may drive the rotor (Auto station or Track). A second one refuses to start and says which one is running. If the running one was started outside this panel, for example by a panel window that was closed, the panel's Home page shows it under **Running now** with an **End it** button. The park position is read from Settings each time the antenna parks.
 
-The red **STOP** stops the rotor and also ends the running Tracker or Auto station, so it cannot send the rotor on again. **Stop AUTO** on the Auto station page does the same, and also ends a test run.
+The red **STOP** stops the rotor and also ends the running Tracker or Auto station, so it cannot send the rotor on again. **End Auto station** on the Auto station page does the same, and also ends a test run.
 
 ## Set up for your site
 

@@ -123,7 +123,7 @@ def claim_rotor(what):
         time.sleep(0.2)
     else:
         sys.exit("NOT STARTED: %s is already running (since %s). Only one tracker may drive the rotor. "
-                 "Stop it first: panel > Home > Stop." % (who["what"], who["since"]))
+                 "End it first: panel > Home > Running now." % (who["what"], who["since"]))
     os.ftruncate(_claim, 0)
     os.lseek(_claim, 0, os.SEEK_SET)
     os.write(_claim, json.dumps({"pid": os.getpid(), "what": what,

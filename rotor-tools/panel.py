@@ -108,7 +108,7 @@ def tell(cmd, timeout=3):
     """One of Peltrack's own commands: 'OK text' / 'NO text' -> text."""
     r = rotctl(cmd, 1, timeout)
     if not r or not r[0]:
-        return "Peltrack is not running, or it did not answer. Press 'Connect rotor' on Home."
+        return "Peltrack is not running, or it did not answer. Press Connect rotor on Home."
     return r[0][3:] if r[0][:3] in ("OK ", "NO ") else "Peltrack answered: " + r[0]
 
 
@@ -198,7 +198,7 @@ def busy_text():
     who = tracker_running()
     return "" if who is None else (
         "%s is already running (since %s). Only one tracker may drive the rotor: "
-        "press Stop next to it on Home first." % (who["what"], who["since"]))
+        "end it on Home (Running now) first." % (who["what"], who["since"]))
 
 
 def job_states():
@@ -231,7 +231,7 @@ def start_bg(name, cmdline, label):
     with jobs_lock:
         p = jobs.get(name)
         if p is not None and not finished(name, p):
-            return ("%s is already running. Press Stop next to it on the Home page first."
+            return ("%s is already running. End it on Home (Running now) first."
                     % labels.get(name, name))
         os.makedirs(JOB_LOG_DIR, exist_ok=True)
         try:
@@ -248,7 +248,7 @@ def start_bg(name, cmdline, label):
         out.close()
         labels[name] = label
         last_job[0] = name
-    return "%s started. Its output is shown on the page (Home / Track / Auto)." % label
+    return "%s started. Its output is on this page." % label
 
 
 def job_output(name, n=40):
@@ -269,7 +269,7 @@ def start(name, cmdline):
     with jobs_lock:
         p = jobs.get(name)
         if p is not None and not finished(name, p):
-            return "%s is already running (see its window, or press Stop)" % labels.get(name, name)
+            return "%s is already running (see its window)" % labels.get(name, name)
         try:
             os.remove(done_file(name))
         except OSError:
@@ -333,8 +333,16 @@ def q(s):
 _pass_cache = {}     # satellite -> (time, answer): the page asks every 5 min, maths takes ~1 s
 
 
+_pass_lock = threading.Lock()   # it swaps sys.stdout: two pages asking at once would mix that up
+
+
 def pass_info(sat):
     """Next passes of one satellite for the Home / Track pages (JSON text). Rotor not used."""
+    with _pass_lock:
+        return _pass_info(sat)
+
+
+def _pass_info(sat):
     hit = _pass_cache.get(sat.upper())
     if hit and time.time() - hit[0] < 240:
         return hit[1]
@@ -384,7 +392,7 @@ def act(a):
         if mode != " --dry":
             rs = rotor_state()
             if rs is None:
-                return "Peltrack is not running. Press 'Connect rotor' on Home first."
+                return "Peltrack is not running. Press Connect rotor on Home first."
             if not rs["started"]:
                 return NOT_STARTED
         if mode != " --dry" and busy_text():
@@ -396,7 +404,7 @@ def act(a):
         if mode == "":
             rs = rotor_state()
             if rs is None:
-                return "Peltrack is not running. Press 'Connect rotor' on Home first."
+                return "Peltrack is not running. Press Connect rotor on Home first."
             if not rs["started"]:
                 return NOT_STARTED
         if mode == "" and busy_text():
@@ -466,7 +474,7 @@ def act(a):
         return tell("\\selftest " + ("on" if a.get("on") else "off"), 12)
     if kind == "jog":         # arrow buttons: move a few degrees from where the rotor is now
         if tracking():
-            return "A satellite pass is being tracked (%s). Stop the Tracker first." % tracking()["sat"]
+            return "A satellite pass is being tracked (%s). End tracking first." % tracking()["sat"]
         d = a.get("dir")
         try:
             step = float(a.get("step", 5))
@@ -476,7 +484,7 @@ def act(a):
             return "Unknown move"
         rs = rotor_state()
         if rs is None:
-            return "Peltrack is not running. Press 'Connect rotor' first."
+            return "Peltrack is not running. Press Connect rotor on Home first."
         if not rs["started"]:
             return NOT_STARTED
         geo = geometry()
@@ -499,7 +507,7 @@ def act(a):
         return "Moving to true AZ %.1f, EL %.1f" % (new_az, el)
     if kind in ("park", "goto", "lower"):
         if tracking():
-            return "A satellite pass is being tracked (%s). Stop the Tracker first." % tracking()["sat"]
+            return "A satellite pass is being tracked (%s). End tracking first." % tracking()["sat"]
         if kind == "park":
             geo = geometry()
             r_az, el = park_target(geo)
@@ -516,7 +524,7 @@ def act(a):
             r_az = min(max(rs["rotor_az"], geo.az_min), geo.az_max)
             r = rotctl("P %.2f 0" % geo.true_az(r_az), 1)
             if r is not None and r[0] != "RPRT -9":
-                return "Lowering to EL 0. Wait until Home says you can switch the 12 V off."
+                return "Lowering to EL 0. Wait until Home shows: You can switch the 12 V off now."
         else:
             try:
                 az, el = float(a["az"]), float(a["el"])
@@ -527,7 +535,9 @@ def act(a):
             return "Peltrack is not running."
         if r[0] == "RPRT -9":
             return NOT_STARTED
-        return "Sent: %s" % " ".join(r).strip()
+        if r[0].strip() != "RPRT 0":
+            return "Peltrack refused the move (%s)." % " ".join(r).strip()
+        return "Moving to true AZ %.1f, EL %.1f" % (az, el)
 
     if kind == "save_park":
         try:
@@ -613,308 +623,8 @@ def _status():
 
 
 # ------------------------------------------------------------------ web
-PAGE = r"""<!DOCTYPE html><html><head><meta charset="utf-8"><title>Ground station</title>
-<meta name="viewport" content="width=device-width,initial-scale=1">
-<style>
-/* light / dark colours: the Light/Dark button switches the class on <html> */
-:root{--bg:#f4f6f9;--card:#fff;--line:#dfe4ea;--text:#1b2430;--muted:#66758a;--acc:#2563eb;--ok:#16a34a;--bad:#dc2626;--soft:#e9eef5;--pre:#f0f3f7}
-.dark{--bg:#10151c;--card:#18202a;--line:#2a3542;--text:#e3e9f0;--muted:#8a9bad;--acc:#3b82f6;--ok:#22c55e;--bad:#ef4444;--soft:#26313d;--pre:#0b0f14}
-*{box-sizing:border-box}body{margin:0;font-family:Segoe UI,Arial,sans-serif;background:var(--bg);color:var(--text);font-size:14px}
-.side{position:fixed;top:0;bottom:0;left:0;width:210px;background:var(--card);border-right:1px solid var(--line);padding:18px 12px}
-.brand{font-size:17px;font-weight:700;padding:0 10px 18px}
-.nav{display:block;padding:11px 14px;border-radius:8px;color:var(--muted);font-weight:600;margin:2px 0;cursor:pointer;user-select:none}
-.nav:hover{background:var(--soft)}.nav.on{background:var(--acc);color:#fff}
-.theme{position:absolute;bottom:18px;left:22px;border:1px solid var(--line);border-radius:20px;padding:6px 12px;font-size:13px;background:var(--card);color:var(--text);cursor:pointer}
-.main{margin-left:210px;padding:20px 26px 40px}
-.top{display:flex;align-items:center;gap:14px;margin-bottom:16px}.top h2{margin:0;font-size:22px}
-.card{background:var(--card);border:1px solid var(--line);border-radius:12px;padding:18px;margin-bottom:16px}
-.card h3{margin:0 0 10px;font-size:15px}
-.grid3{display:grid;grid-template-columns:repeat(3,1fr);gap:16px;margin-bottom:16px}
-.grid2{display:grid;grid-template-columns:1.1fr 1fr;gap:16px}
-  .grid2{margin-bottom:16px}.grid2 .card{margin:0}
-@media(max-width:1000px){.grid3,.grid2{grid-template-columns:1fr}}
-.tile{text-align:center;padding:24px 10px;margin:0}.lab{color:var(--muted);font-size:12px;text-transform:uppercase;letter-spacing:.05em}
-.acc{border-collapse:collapse}.acc td,.acc th{padding:4px 14px;text-align:left}.acc td:nth-child(n+2){font-variant-numeric:tabular-nums;font-size:16px;font-weight:600}
-.jogwrap{display:flex;gap:28px;align-items:center;justify-content:center;flex-wrap:wrap}
-.jog{display:grid;grid-template-columns:repeat(3,56px);grid-template-rows:repeat(3,56px);gap:6px}
-.jogwrap label{margin-right:14px;white-space:nowrap}.jogwrap input[type=radio]{width:auto!important;margin:0 4px 0 0;padding:0}
-.jog button{margin:0;width:56px;height:56px;font-size:20px;padding:0}
-.okc{color:var(--ok)}.warnc{color:#d97706}.badc{color:var(--bad)}
-.num{font-size:44px;font-weight:700;line-height:1.2}.muted{color:var(--muted);font-size:13px}
-button{border:0;border-radius:8px;padding:10px 18px;font-size:14px;font-weight:600;background:var(--soft);color:var(--text);margin:4px 6px 4px 0;cursor:pointer}
-button.p{background:var(--acc);color:#fff}button.r{background:var(--bad);color:#fff}button.g{background:var(--ok);color:#fff}
-button.big{padding:13px 24px;font-size:15px}button.sm{padding:5px 12px;font-size:13px}
-input{border:1px solid var(--line);background:var(--bg);color:var(--text);border-radius:8px;padding:9px 11px;font-size:14px;width:120px}
-.dot{display:inline-block;width:10px;height:10px;border-radius:50%;margin-right:6px;background:#999}
-.stepn{display:inline-block;width:24px;height:24px;border-radius:50%;background:var(--acc);color:#fff;text-align:center;line-height:24px;font-weight:700;margin-right:8px;font-size:13px}
-.step{margin:16px 0 8px;font-weight:600}.step:first-of-type{margin-top:4px}.ind{margin-left:32px}
-table{border-collapse:collapse;width:100%}td,th{padding:7px 6px;border-bottom:1px solid var(--line);text-align:left;font-size:13px}th{color:var(--muted);font-weight:600}
-pre{background:var(--pre);border:1px solid var(--line);border-radius:8px;padding:10px;font-size:12px;max-height:360px;overflow:auto;white-space:pre-wrap;margin:8px 0 0}
-#msg{position:sticky;top:8px;z-index:5;background:var(--acc);color:#fff;padding:9px 14px;border-radius:8px;margin-bottom:12px;display:none}
-.page{display:none}.page.on{display:block}
-a{color:var(--acc)}label{cursor:pointer}
-</style>
-<script>if(location.search.includes('theme=dark')||(localStorage.theme==='dark'&&!location.search.includes('theme=light')))document.documentElement.classList.add('dark')</script>
-</head><body>
-<div class="side">
- <div class="brand">&#128752; Ground Station</div>
- <span class="nav on" data-p="home">&#8962; Home</span>
- <span class="nav" data-p="peltrack">&#8982; Peltrack</span>
-<span class="nav" data-p="track">&#9678; Track satellite</span>
- <span class="nav" data-p="report">&#9636; Pass report</span>
- <span class="nav" data-p="auto">&#10227; Auto station</span>
- <span class="nav" data-p="settings">&#9881; Settings</span>
- <button class="theme" onclick="toggleTheme()" title="Switch between light and dark">&#9728; Light / &#9790; Dark</button>
-</div>
-<div class="main">
- <div class="top"><h2 id="ptitle">Home</h2>
-  <span style="margin-left:auto"><span id="pdot" class="dot"></span><span id="pstate">...</span></span>
-  <button class="r sm" title="Stop the rotor now, and the Tracker or Auto station too" onclick="go({do:'halt'})">STOP</button></div>
- <div id="msg"></div>
-
- <!-- HOME: where the antenna points, next pass, start / park / stop, what is running -->
- <div class="page on" id="p-home">
-  <div class="grid3">
-   <div class="card tile"><div class="lab">True direction (AZ)</div><div class="num" id="az">-</div>
-    <div class="muted"><span id="azw">&nbsp;</span></div><div class="muted" id="razw" style="display:none">Peltrack shows <span id="raz">-</span> (rotor scale)</div></div>
-   <div class="card tile"><div class="lab">True elevation (EL)</div><div class="num" id="el">-</div><div class="muted" id="elw">&nbsp;</div></div>
-   <div class="card tile"><div class="lab">Next pass</div><div class="num" id="nxt">-</div><div class="muted" id="nxtw">&nbsp;</div></div>
-  </div>
-  <div class="card" id="tgtcard" style="display:none"><h3>Pointing accuracy (while tracking)</h3>
-   <table class="acc"><tr><th></th><th>Target (satellite)</th><th>Actual (rotor)</th><th>Error</th></tr>
-    <tr><td>AZ</td><td id="taz">-</td><td id="aaz">-</td><td id="eaz">-</td></tr>
-    <tr><td>EL</td><td id="tel">-</td><td id="ael">-</td><td id="eel">-</td></tr></table>
-   <div id="tmsg" style="font-weight:600;margin-top:8px"></div>
-   <div class="muted" style="margin-top:4px">Error = how far the antenna is from where it should point. The Yagi beam is about &plusmn;7&deg;, so up to 2&deg; is good (green), 2-5&deg; still hears the satellite (amber), over 5&deg; means the rotor is lagging or the calibration is off (red): do a Sun calibration in Settings.</div>
-  </div>
-  <div class="card"><h3>Move by hand</h3>
-   <div class="jogwrap"><div class="jog">
-    <span></span><button title="Up (also arrow key)" onclick="jog('up')">&#9650;</button><span></span>
-    <button title="Left / anticlockwise (also arrow key)" onclick="jog('left')">&#9664;</button>
-    <button class="r" title="Stop the rotor now, and the Tracker or Auto station too" onclick="go({do:'halt'})">&#9632;</button>
-    <button title="Right / clockwise (also arrow key)" onclick="jog('right')">&#9654;</button>
-    <span></span><button title="Down (also arrow key)" onclick="jog('down')">&#9660;</button><span></span></div>
-   <div><div class="muted">Step size</div>
-    <label><input type="radio" name="jstep" value="1"> 1&deg;</label>
-    <label><input type="radio" name="jstep" value="5" checked> 5&deg;</label>
-    <label><input type="radio" name="jstep" value="10"> 10&deg;</label>
-    <div class="muted" style="margin-top:8px;max-width:340px">Each press moves the antenna one step from where it is now. Left/right = AZ, up/down = EL.
-     You can also use the arrow keys on this page. Peltrack must be running. The rotor never turns past its cable stop.</div></div></div>
-  </div>
-  <div class="card"><h3>Rotor</h3>
-   <div id="rstate" style="font-weight:600;margin-bottom:8px"></div>
-   <div id="cablebox" style="display:none;margin-bottom:10px"><b class="warnc">Look at the cable: is it wound around the mast?</b> <span class="muted" id="cablewhy"></span><br>
-    <span class="muted">Not wound: press START + park. Wound: turn it back first, 90&deg; at a time.</span><br>
-    <button class="sm" title="Turn 90 degrees left to free the cable" onclick="go({do:'unwind',dir:'left'})">&#9664; Unwind left 90&deg;</button>
-    <button class="sm" title="Turn 90 degrees right to free the cable" onclick="go({do:'unwind',dir:'right'})">Unwind right 90&deg; &#9654;</button></div>
-   <button title="Start Peltrack, the program that talks to the rotor. The rotor does not move yet." onclick="go({do:'peltrack'})">1. Connect rotor</button>
-   <button class="g" title="Allow the rotor to move. It then goes to the park position by itself." onclick="startRotor()">2. START + park</button>
-   <button class="p" title="Send the antenna to the park position (Settings)" onclick="go({do:'park'})">Park</button>
-   <button id="lower" style="display:none" title="Tilt down to EL 0. With the self-test OFF, do this before you switch the 12 V off." onclick="go({do:'lower'})">Lower to EL 0</button>
-   <button class="r" title="Stop the rotor now, and the Tracker or Auto station too" onclick="go({do:'halt'})">STOP</button>
-   <div id="offtxt" style="margin-top:6px"></div>
-   <div class="muted" style="margin-top:6px">Switch on the rotor 12 V, then 1, then 2. Peltrack moves nothing before START, also after a power cut.
-    <span id="cabletxt"></span> <span id="lasttxt"></span></div>
-  </div>
-  <div class="card"><h3>What is happening now</h3><div id="trk" style="font-weight:600"></div><div id="jobs" class="muted">-</div>
-   <pre class="live" style="display:none"></pre></div>
- </div>
-
- <!-- PELTRACK: its own page, shown inside the panel -->
- <div class="page" id="p-peltrack"><div class="card"><h3>Peltrack</h3>
-  <div id="peloff" class="muted">Peltrack is off. Press 1. Connect rotor on Home first.</div>
-  <a id="pellink" target="_blank" rel="noopener" style="display:none;color:var(--acc)"></a>
-  <iframe id="pelframe" title="Peltrack" src="about:blank" style="display:none;width:100%;height:78vh;border:0;margin-top:10px;background:#fff"></iframe>
- </div></div>
-
- <!-- TRACK one satellite -->
- <div class="page" id="p-track"><div class="grid2">
-  <div class="card"><h3>Track a satellite</h3>
-   <div class="step"><span class="stepn">1</span>Choose satellite</div>
-   <div class="ind"><input id="sat" style="width:200px" placeholder="name or NORAD number" title="Type a NORAD number (most exact) or a name, e.g. 27607 or SO-50">
-    <button title="Find this satellite and show its next passes" onclick="loadSat(true)">Search</button>
-    <button title="Satellite not found? Open my-tles.txt in Notepad and paste its TLE (3 lines)." onclick="go({do:'mytles'})">Add my own TLE</button>
-    <div class="muted" id="found" style="margin-top:6px">Type a name or NORAD number, e.g. SO-50 or 27607, then Search.</div></div>
-   <div class="step"><span class="stepn">2</span>Next pass</div>
-   <div class="ind"><span id="tnext" style="font-size:22px;font-weight:700">-</span> <span class="muted" id="tnextw"></span></div>
-   <div class="step"><span class="stepn">3</span>Start</div>
-   <div class="ind">
-    <button title="Practice: runs the tracker and prints the angles, but the rotor does NOT move" onclick="go({do:'track',sat:v('sat'),mode:'dry'})">Practice (rotor still)</button>
-    <button class="p big" title="Track the next pass only, then park. Peltrack must be running." onclick="go({do:'track',sat:v('sat'),mode:'once'})">Track next pass</button>
-    <button title="Track every pass of this satellite until you press Stop" onclick="go({do:'track',sat:v('sat'),mode:'real'})">Track all passes</button></div>
-  </div>
-  <div class="card"><h3>Upcoming passes (48 h)</h3><div id="plist" class="muted">-</div></div>
- </div>
- <div class="card"><h3>Output</h3><pre class="out">Search results and tracker output appear here.</pre><pre class="live" style="display:none"></pre></div>
- </div>
-
- <!-- PASS REPORT -->
- <div class="page" id="p-report"><div class="card"><h3>Pass report (PDF + TLE)</h3>
-  <div class="muted">Works with the rotor OFF. Satellites: name or NORAD, comma between, e.g. ISS,SO-50,43017</div>
-  <div style="margin:10px 0"><input id="rsats" value="ISS" style="width:280px" title="Satellites for the report">
-   <label class="muted" title="Ignore the box and use every working satellite your Yagi can hear"><input type="checkbox" id="rall" style="width:auto"> or: all working UHF satellites</label></div>
-  <div style="display:flex;gap:12px;flex-wrap:wrap;margin-bottom:8px">
-   <div><div class="muted">From (empty = now)</div><input id="rstart" type="date" style="width:160px" title="First day"></div>
-   <div><div class="muted">Days</div><input id="rdays" value="1" style="width:60px" title="How many days (1-30)"></div>
-   <div><div class="muted">Min elevation</div><input id="rminel" value="5" style="width:60px" title="Only passes higher than this (degrees)"></div></div>
-  <button class="p" title="Make the PDF and the TLE file, then show download links" onclick="mkreport()">Make PDF</button>
-  <div id="rlinks" style="margin-top:10px"></div>
-  <pre class="out" style="display:none"></pre></div></div>
-
- <!-- AUTO STATION -->
- <div class="page" id="p-auto"><div class="card"><h3>Auto station (many satellites, all day)</h3>
-  <div class="muted" style="margin-bottom:8px">Uses the satellite list in auto.json. When passes overlap, the higher priority wins.</div>
-  <button title="Which satellites are alive, dead or burned up, and which your 437 MHz Yagi can hear" onclick="go({do:'status'},true)">Satellite status</button>
-  <button title="Show the passes the auto station will track in the next 24 hours" onclick="go({do:'plan'},true)">Today's plan</button>
-  <button title="Test: the first pass at 30x speed, rotor does NOT move" onclick="go({do:'auto',mode:'sim'})">Test (rotor still)</button>
-  <button class="p" title="Start the auto station: tracks every planned pass by itself, then parks (rotor moves)" onclick="go({do:'auto',mode:'auto'})">Start AUTO</button>
-  <button class="r" title="Stop the auto station (or its test) and the rotor" onclick="go({do:'halt',tests:true})">Stop AUTO</button>
-  <pre class="out">Results appear here.</pre><pre class="live" style="display:none"></pre></div></div>
-
- <!-- SETTINGS: park, manual pointing, calibration, radio, Peltrack log -->
- <div class="page" id="p-settings">
-  <div class="grid2">
-   <div class="card"><h3>Park position (station.json)</h3>
-    <div class="muted" style="margin-bottom:6px">AZ = dashboard AZ (as in Peltrack), EL = true EL</div>
-    <input id="paz" placeholder="dashboard AZ"> <input id="pel" placeholder="true EL">
-    <div><label class="muted" title="Go to park by itself after you press START"><input type="checkbox" id="pauto" style="width:auto"> park by itself after START</label></div>
-    <button title="Save the park position to station.json" onclick="go({do:'save_park',az:v('paz'),el:v('pel'),auto:document.getElementById('pauto').checked})">Save</button></div>
-   <div class="card"><h3>Point by hand</h3>
-    <div class="muted" style="margin-bottom:6px">True AZ (0 = North, 90 = East), true EL (0 = horizon, 90 = straight up)</div>
-    <input id="gaz" placeholder="true AZ"> <input id="gel" placeholder="true EL">
-    <button title="Turn the antenna to this direction" onclick="go({do:'goto',az:v('gaz'),el:v('gel')})">Go</button></div>
-   <div class="card"><h3>Calibration</h3>
-    <button title="Correct North with the sun (rotor moves, needs sunshine)" onclick="go({do:'suncal'})">Sun calibration</button>
-    <div class="muted">Points at the sun; you correct it until the shadow is a dot.</div></div>
-   <div class="card"><h3>Rotor power-on self-test</h3>
-    <div class="muted" style="margin-bottom:6px">The rotor itself turns for 2-5 min at power-on. OFF keeps it still and Peltrack uses the saved AZ/EL. Then always press Home &gt; Lower to EL 0 before you switch the 12 V off, and do not turn the rotor by hand. After a power cut above EL 0 one self-test is needed. Last sent: <b id="stval">-</b></div>
-    <button title="Tell the rotor not to move at power-on" onclick="go({do:'selftest',on:false})">Self-test OFF</button>
-    <button title="Back to the factory behaviour" onclick="go({do:'selftest',on:true})">Self-test ON</button></div>
-   <div class="card"><h3>Cable</h3>
-    <div class="muted" style="margin-bottom:6px">Press this if you see the cable wound around the mast. Then free it with the unwind buttons on Home.</div>
-    <button title="Stops the rotor and shows the unwind buttons on Home" onclick="go({do:'cable_wound'})">Cable is wound</button></div>
-   <div class="card"><h3>Radio (Pluto+ SDR)</h3>
-    <div class="muted" style="margin-bottom:6px">Frequency in Hz, records 20 s</div>
-    <input id="freq" value="436795000" style="width:150px">
-    <button title="Record 20 s with the Pluto+ SDR on this frequency" onclick="go({do:'pluto',freq:v('freq')})">Pluto+ test</button></div>
-  </div>
-  <div class="card"><h3>Peltrack log (latest)</h3><pre id="log"></pre></div>
- </div>
-</div>
-<script>
-const v=id=>document.getElementById(id).value;
-const DIRS=['North','North-east','East','South-east','South','South-west','West','North-west'];
-const dirOf=a=>DIRS[Math.floor(((+a)+22.5)%360/45)];
-let parkLoaded=false;
-function toggleTheme(){const d=document.documentElement.classList.toggle('dark');localStorage.theme=d?'dark':'light'}
-function show(p){document.querySelectorAll('.page').forEach(e=>e.classList.toggle('on',e.id==='p-'+p));
- document.querySelectorAll('.nav').forEach(e=>e.classList.toggle('on',e.dataset.p===p));
- document.getElementById('ptitle').textContent=document.querySelector('.nav[data-p="'+p+'"]').textContent.slice(2);
- localStorage.page=p;showPeltrack()}
-document.querySelectorAll('.nav').forEach(e=>e.onclick=()=>show(e.dataset.p));
-function say(t){const m=document.getElementById('msg');m.textContent=t;m.style.display='block';clearTimeout(say.t);say.t=setTimeout(()=>m.style.display='none',8000)}
-function outEl(){return document.querySelector('.page.on .out')||document.querySelector('#p-track .out')}
-async function post(body){const r=await fetch('/api',{method:'POST',headers:{'Content-Type':'application/json','X-Panel':'1'},body:JSON.stringify(body)});return r.text()}
-async function go(body,show){say('...');const t=await post(body);
- if(show){const o=outEl();o.style.display='block';o.textContent=t;say('Done: see the output below')} else say(t); refresh()}
-async function stopjob(n){go({do:'stopjob',name:n})}
-// satellite: name, next passes (also shown on Home)
-async function loadSat(search){const s=v('sat').trim();if(!s)return;localStorage.sat=s;
- document.getElementById('found').textContent='Looking up '+s+' ...';
- let d;try{d=JSON.parse(await post({do:'passinfo',sat:s}))}catch(e){d={error:'No answer'}}
- if(d.error){document.getElementById('found').textContent=d.error;return}
- document.getElementById('found').textContent='Found: '+d.name+' \u00b7 NORAD '+d.norad+' \u00b7 TLE '+d.age+' days old';
- const n=d.passes[0];
- document.getElementById('tnext').textContent=n?n.aos:'none in 48 h';
- document.getElementById('tnextw').textContent=n?('to '+n.los+' \u00b7 max '+n.max+'\u00b0 \u00b7 from '+n.from+' to '+n.to):'';
- // same pass the tracker will take next (station min_el); passes under 10 deg are marked low
- const g=d.passes.find(p=>p.max>=10);
- document.getElementById('nxt').textContent=n?n.aos.slice(-5):'-';
- document.getElementById('nxtw').innerHTML=n?(d.name+' \u00b7 '+n.day+' \u00b7 max '+n.max+'\u00b0'+(n.max<10?' <b class="warnc">(low, hard to hear)</b>':'')+
-  (n.max<10&&g?'<br>Next good pass: '+g.day+' '+g.aos+' \u00b7 max '+g.max+'\u00b0':'')):(d.name+': no pass in 48 h');
- document.getElementById('plist').innerHTML=d.passes.length?('<table><tr><th>Start</th><th>End</th><th>Max</th><th>Direction</th></tr>'+
-  d.passes.map(p=>'<tr'+(p.max<10?' class="muted" title="Low pass: hard to hear"':'')+'><td>'+p.day+' '+p.aos.slice(-5)+'</td><td>'+p.los+'</td><td>'+p.max+'\u00b0'+(p.max<10?' (low)':'')+'</td><td>'+p.from+' \u2192 '+p.to+'</td></tr>').join('')+'</table>'):'No pass in the next 48 hours.';
- if(search){go({do:'find',sat:s},true)}}
-async function mkreport(){const L=document.getElementById('rlinks');L.textContent='Working... (up to a minute)';
- const t=await post({do:'mkreport',sat:v('rsats'),all:document.getElementById('rall').checked,start:v('rstart'),days:v('rdays'),min_el:v('rminel')});
- const o=document.querySelector('#p-report .out');o.textContent=t;
- const pdf=(t.match(/passes_[A-Za-z0-9_\-]+\.pdf/)||[])[0],tle=(t.match(/passes_[A-Za-z0-9_\-]+\.tle/)||[])[0];
- if(!pdf){L.textContent='No PDF made: see the message below.';o.style.display='block';return}
- o.style.display='none';
- L.innerHTML='<a href="/reports/'+pdf+'">&#11015; Download PDF</a> &nbsp;&nbsp; '+(tle?'<a href="/reports/'+tle+'">&#11015; Download TLE (.txt)</a>':'')}
-function cls(e){return e<=2?'okc':(e<=5?'warnc':'badc')}
-function showTarget(s){const c=document.getElementById('tgtcard'),t=s.target;
- if(!t){c.style.display='none';return} c.style.display='';
- const f=x=>(+x).toFixed(1)+'\u00b0',set=(id,x,k)=>{const e=document.getElementById(id);e.textContent=x;e.className=k||''};
- set('taz',f(t.az));set('tel',f(t.el));
- if(s.az==null||s.el==null){['aaz','ael','eaz','eel'].forEach(i=>set(i,'-'));
-  set('tmsg','Rotor not connected (dry run or Peltrack off): target only, no actual position.');return}
- const ea=Math.abs(((+s.az-t.az)%360+540)%360-180),ee=Math.abs(+s.el-t.el),w=Math.max(ea,ee);
- set('aaz',f(s.az));set('ael',f(s.el));set('eaz',f(ea),cls(ea));set('eel',f(ee),cls(ee));
- set('tmsg',w<=2?'Good: pointing on target.':(w<=5?'OK: small error, still inside the beam.':'Big error: rotor lagging or calibration off.'),cls(w))}
-let rs=null;
-function startRotor(){const ask=rs&&!rs.started&&!rs.cable_sure;
- if(ask&&!confirm('Look at the cable. Is it free (not wound around the mast)?\n\nOK = free: START, the rotor moves to park.\nCancel = do not move.'))return;
- go({do:'start',cable_ok:!!ask})}
-function showRotor(s){rs=s.rotor;const e=document.getElementById('rstate'),box=document.getElementById('cablebox');
- const set=(t,c)=>{e.textContent=t;e.className=c};
- if(!s.peltrack)set('Not connected.','muted');
- else if(!rs)set('Peltrack is an older version: close its window and press 1. Connect rotor.','badc');
- else if(!rs.online)set('Rotor does not answer: 12 V off, or its self-test is still running.','badc');
- else if(rs.problem)set(rs.problem,'badc');
- else if(!rs.started)set('Rotor is on and waits. It stays still until you press START.','warnc');
- else set('Started. The rotor may move.','okc');
- box.style.display=rs&&rs.online&&!rs.cable_sure?'':'none';
- const off=!!(rs&&rs.online&&rs.self_test==='off'&&!rs.problem),o=document.getElementById('offtxt');
- document.getElementById('lower').style.display=off?'':'none';
- o.textContent=!off?'':(rs.off_ok?'At EL 0: you can switch the 12 V off now.':'Self-test is OFF: do not switch the 12 V off now. Press Lower to EL 0 first.');
- o.className=off&&rs.off_ok?'okc':'warnc';
- const d=rs?Math.round(rs.cable_deg):0,L=rs&&rs.power_lost;
- document.getElementById('cablewhy').textContent=rs?rs.cable_why:'';
- document.getElementById('cabletxt').textContent=rs&&rs.online&&rs.cable_sure?('Cable: '+(d?Math.abs(d)+'\u00b0 '+(d>0?'right':'left')+' of straight':'straight')+' (limit about 180\u00b0).'):'';
- document.getElementById('lasttxt').textContent=L?('Last power loss: '+L.at+' at AZ '+Math.round(L.rotor_az)+'\u00b0 (rotor scale), EL '+Math.round(L.el)+'\u00b0'+(L.detail?', '+L.detail:'')+'.'):'';
- document.getElementById('stval').textContent=rs?rs.self_test.toUpperCase():'-'}
-function jog(d){const r=document.querySelector('input[name=jstep]:checked');go({do:'jog',dir:d,step:r?r.value:5})}
-document.addEventListener('keydown',e=>{if(!document.getElementById('p-home').classList.contains('on'))return;
- if(/INPUT|TEXTAREA|SELECT/.test(document.activeElement.tagName)&&document.activeElement.type!=='radio')return;
- const k={ArrowUp:'up',ArrowDown:'down',ArrowLeft:'left',ArrowRight:'right'}[e.key];
- if(k){e.preventDefault();if(!e.repeat)jog(k)} else if(e.key===' '||e.key==='Escape'){e.preventDefault();go({do:'halt'})}});
-let fails=0,pelUrl=null;
-function showPeltrack(u){if(u!==undefined)pelUrl=u;       // load Peltrack's page only while its tab is open
- const f=document.getElementById('pelframe'),on=document.getElementById('p-peltrack').classList.contains('on'),want=pelUrl&&on?pelUrl:'about:blank';
- if(f.getAttribute('src')!==want)f.setAttribute('src',want);
- f.style.display=pelUrl?'':'none';document.getElementById('peloff').style.display=pelUrl?'none':'';
- const a=document.getElementById('pellink');a.style.display=pelUrl?'':'none';if(pelUrl){a.href=pelUrl;a.textContent='Open in its own tab'}}
-async function refresh(){try{const s=await (await fetch('/status',{signal:AbortSignal.timeout(15000)})).json();fails=0;
- document.getElementById('pdot').style.background=s.peltrack?'var(--ok)':'var(--bad)';
- showPeltrack(s.peltrack_url);
- document.getElementById('pstate').textContent=!s.peltrack?'Rotor not connected (Peltrack off)':(!s.rotor||s.rotor.online?(s.rotor&&!s.rotor.started?'Rotor on, waiting for START':'Rotor connected'):'Rotor does not answer');
- document.getElementById('az').textContent=s.az!=null?Math.round(s.az)+'\u00b0':'-';
- document.getElementById('azw').textContent=s.az!=null?dirOf(s.az):'';
- document.getElementById('raz').textContent=s.rotor_az!=null?Math.round(s.rotor_az)+'\u00b0':'-';
- document.getElementById('razw').style.display=s.rotor_az!=null?'':'none';
- document.getElementById('el').textContent=s.el!=null?Math.round(s.el)+'\u00b0':'-';
- document.getElementById('elw').textContent=s.el==null?'\u00a0':(+s.el>80?'straight up':(+s.el<5?'horizon':'above the horizon'));
- showTarget(s);showRotor(s);
- document.getElementById('trk').textContent=s.tracking?('Tracking '+s.tracking.sat+' until '+s.tracking.until):'';
- const j=document.getElementById('jobs');j.innerHTML='';const names=Object.keys(s.jobs);
- if(!names.length)j.textContent=s.tracking?'':'Nothing is running. Start tracking from Track satellite or Auto station.';
- names.forEach(n=>{const d=document.createElement('div');d.textContent=s.jobs[n].label+' ';
-  const b=document.createElement('button');b.className='r sm';b.textContent='Stop';b.onclick=()=>stopjob(n);d.appendChild(b);j.appendChild(d)});
- if(!parkLoaded){document.getElementById('paz').value=s.park.az??'';document.getElementById('pel').value=s.park.el??'';
-  document.getElementById('pauto').checked=!!s.park.auto;parkLoaded=true}
- document.getElementById('log').textContent=s.log.join('\n');
- if(s.live){document.querySelectorAll('.live').forEach(L=>{const atEnd=L.scrollTop+L.clientHeight>=L.scrollHeight-20;
-  L.style.display='block';L.textContent=s.live.name+'\n'+(s.live.lines.join('\n')||'(starting...)');if(atEnd)L.scrollTop=L.scrollHeight})}
- }catch(e){console.log(e);
- // one slow answer is normal (e.g. while a satellite is looked up); warn only after 3 misses in a row
- if(++fails>=3){document.getElementById('pdot').style.background='var(--bad)';document.getElementById('pstate').textContent='No answer from the panel (is the 0-panel window still open?)'}}}
-document.getElementById('sat').value=localStorage.sat||'SO-50';
-document.getElementById('sat').addEventListener('keydown',e=>{if(e.key==='Enter')loadSat(true)});
-show(location.hash.slice(1)||localStorage.page||'home');   // #track opens that page
-loadSat(false);setInterval(()=>loadSat(false),300000);
-refresh();setInterval(refresh,2000);
-</script></body></html>"""
+with open(os.path.join(HERE, "panel_page.html"), encoding="utf-8") as _f:
+    PAGE = _f.read()
 
 
 class H(BaseHTTPRequestHandler):
@@ -943,7 +653,7 @@ class H(BaseHTTPRequestHandler):
             r = conn.getresponse()
             data = r.read()
         except (OSError, http.client.HTTPException):
-            return self._send(502, "Peltrack is not running. Press 1. Connect rotor on Home.", "text/plain")
+            return self._send(502, "Peltrack is not running. Press Connect rotor on Home.", "text/plain")
         finally:
             conn.close()
         try:
