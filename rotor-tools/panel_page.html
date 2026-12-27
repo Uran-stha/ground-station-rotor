@@ -98,7 +98,6 @@ dialog::backdrop{background:#0008}dialog h2{margin:0 0 8px;font-size:17px;font-w
 <svg width="0" height="0" style="position:absolute" aria-hidden="true">
  <symbol id="i-home" viewBox="0 0 24 24"><path d="M4 11l8-7 8 7v8a1 1 0 0 1-1 1h-5v-6h-4v6H5a1 1 0 0 1-1-1z"/></symbol>
  <symbol id="i-rotor" viewBox="0 0 24 24"><path d="M5 5a10 10 0 0 0 14 14zM12 12l5-5M15 4a5 5 0 0 1 5 5M8 17l-2 4h7"/></symbol>
- <symbol id="i-pel" viewBox="0 0 24 24"><rect x="3" y="4" width="18" height="12" rx="1.5"/><path d="M8 20h8M12 16v4"/></symbol>
  <symbol id="i-track" viewBox="0 0 24 24"><circle cx="12" cy="12" r="7"/><path d="M12 2v5M12 17v5M2 12h5M17 12h5"/></symbol>
  <symbol id="i-report" viewBox="0 0 24 24"><path d="M6 3h8l4 4v14H6zM14 3v4h4M9 12h6M9 16h6"/></symbol>
  <symbol id="i-auto" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="M12 7v5l3.5 2"/></symbol>
@@ -116,7 +115,6 @@ dialog::backdrop{background:#0008}dialog h2{margin:0 0 8px;font-size:17px;font-w
  <button class="nav" data-p="track"><svg class="i"><use href="#i-track"/></svg><span>Track satellite</span><i class="run" id="runtrack" title="Tracker is running" hidden></i></button>
  <button class="nav" data-p="auto"><svg class="i"><use href="#i-auto"/></svg><span>Auto station</span><i class="run" id="runauto" title="Auto station is running" hidden></i></button>
  <button class="nav" data-p="report"><svg class="i"><use href="#i-report"/></svg><span>Pass report</span></button>
- <button class="nav" data-p="peltrack"><svg class="i"><use href="#i-pel"/></svg><span>Peltrack</span></button>
  <button class="nav" data-p="settings"><svg class="i"><use href="#i-set"/></svg><span>Settings</span></button>
  <button class="nav theme" onclick="toggleTheme()"><svg class="i"><use href="#i-theme"/></svg><span id="themetxt">Dark theme</span></button>
 </nav>
@@ -142,7 +140,7 @@ dialog::backdrop{background:#0008}dialog h2{margin:0 0 8px;font-size:17px;font-w
      <div><div class="nums">
       <div><div class="muted">Azimuth (AZ)</div><div class="big" id="az">-</div><div id="azw" class="muted">&nbsp;</div></div>
       <div><div class="muted">Elevation (EL)</div><div class="big" id="el">-</div><div id="elw" class="muted">&nbsp;</div></div></div>
-      <div class="muted small" id="razw" style="margin-top:10px" hidden>True AZ. Peltrack shows <span id="raz">-</span> (rotor scale).</div></div>
+      <div class="muted small" id="razw" style="margin-top:10px" hidden>True AZ. On the rotor scale: <span id="raz">-</span>.</div></div>
     </div>
     <div class="err" id="tgtcard" hidden>
      <table><tr><th></th><th>Satellite</th><th>Antenna</th><th>Error</th></tr>
@@ -166,7 +164,7 @@ dialog::backdrop{background:#0008}dialog h2{margin:0 0 8px;font-size:17px;font-w
    <section class="card"><h2>Rotor</h2>
     <ol class="steps">
      <li id="s1"><span class="n">1</span><div><b>Connect</b><div class="muted small" id="s1t"></div></div>
-      <button class="btn" id="bconnect" title="Start Peltrack, the program that talks to the rotor. The rotor does not move yet." onclick="go({do:'peltrack'})">Connect rotor</button></li>
+      <button class="btn" id="bconnect" title="Connect to the rotor. It does not move yet." onclick="go({do:'peltrack'})">Connect rotor</button></li>
      <li id="s2"><span class="n">2</span><div><b>Start</b><div class="muted small" id="s2t"></div></div>
       <button class="btn" id="bstart" title="Allow the rotor to move. It then goes to the park position by itself." onclick="startRotor()">START + park</button>
       <div class="wide note" id="cablebox" hidden><b>Look at the cable: is it wound around the mast?</b><span id="cablewhy"></span> If it is free, press START + park. If it is wound, turn it back first, 90&deg; at a time.
@@ -175,7 +173,7 @@ dialog::backdrop{background:#0008}dialog h2{margin:0 0 8px;font-size:17px;font-w
      <li id="s3"><span class="n">3</span><div><b>Park</b><div class="muted small" id="s3t"></div></div>
       <button class="btn" id="bpark" title="Send the antenna to the park position (Settings)" onclick="go({do:'park'})">Park antenna</button></li>
      <li id="s4"><span class="n">4</span><div><b>Finish for the day</b><div class="muted small" id="s4t"></div></div>
-      <button class="btn" id="bclose" title="Close Peltrack. AZ/EL is no longer shown and no command reaches the rotor." onclick="disconnect()" hidden>Close Peltrack</button>
+      <button class="btn" id="bclose" title="AZ/EL is no longer shown and no command reaches the rotor." onclick="disconnect()" hidden>Disconnect rotor</button>
       <div class="wide note" id="offbox" hidden><b id="offtitle"></b><span id="offtxt"></span>
        <div class="btns" id="lowerrow" style="margin-top:9px"><button class="btn" id="lower" title="Tilt down to EL 0, same AZ" onclick="go({do:'lower'})">Lower to EL 0</button></div></div></li>
     </ol>
@@ -185,13 +183,6 @@ dialog::backdrop{background:#0008}dialog h2{margin:0 0 8px;font-size:17px;font-w
   </div></div>
   <section class="card" id="livecard" hidden><h2 id="livename">Output</h2><pre class="live"></pre></section>
  </div>
-
- <!-- PELTRACK: its own page, shown inside the panel -->
- <div class="page" id="p-peltrack"><section class="card">
-  <div id="peloff" class="muted">Peltrack is off. Press Connect rotor on Home first.</div>
-  <a id="pellink" target="_blank" rel="noopener" hidden>Open in its own tab</a>
-  <iframe id="pelframe" title="Peltrack" src="about:blank" hidden style="width:100%;height:78vh;border:0;margin-top:10px;background:#fff"></iframe>
- </section></div>
 
  <!-- TRACK one satellite -->
  <div class="page" id="p-track"><div class="row r2">
@@ -243,14 +234,14 @@ dialog::backdrop{background:#0008}dialog h2{margin:0 0 8px;font-size:17px;font-w
  <!-- SETTINGS -->
  <div class="page" id="p-settings"><div class="row half">
   <section class="card"><h2>Park position</h2>
-   <div class="fields"><label class="field">AZ, as Peltrack shows it<input id="paz" inputmode="decimal"></label><label class="field">EL, 0 = horizon<input id="pel" inputmode="decimal"></label></div>
+   <div class="fields"><label class="field">AZ, rotor scale<input id="paz" inputmode="decimal"></label><label class="field">EL, 0 = horizon<input id="pel" inputmode="decimal"></label></div>
    <label class="check"><input type="checkbox" id="pauto">Park by itself after START</label>
    <button class="btn" onclick="go({do:'save_park',az:v('paz'),el:v('pel'),auto:document.getElementById('pauto').checked})">Save park position</button></section>
   <section class="card"><h2>Point to a direction</h2>
    <div class="fields"><label class="field">True AZ, 0 = North, 90 = East<input id="gaz" inputmode="decimal"></label><label class="field">True EL, 90 = straight up<input id="gel" inputmode="decimal"></label></div>
    <button class="btn" onclick="go({do:'goto',az:v('gaz'),el:v('gel')})">Turn the antenna</button></section>
   <section class="card"><h2>Self-test at power-on: <span id="stval">-</span></h2>
-   <p class="muted" style="margin:0 0 12px">On: the rotor turns by itself for 2-5 min at power-on. Off: it stays still and Peltrack uses the saved AZ/EL. When it is off, always lower to EL 0 before you switch the 12 V off, and do not turn the rotor by hand. After a power cut above EL 0, one self-test is needed.</p>
+   <p class="muted" style="margin:0 0 12px">On: the rotor turns by itself for 2-5 min at power-on. Off: it stays still and the saved AZ/EL is used. When it is off, always lower to EL 0 before you switch the 12 V off, and do not turn the rotor by hand. After a power cut above EL 0, one self-test is needed.</p>
    <div class="btns"><button class="btn" onclick="go({do:'selftest',on:false})">Turn self-test off</button><button class="btn" onclick="go({do:'selftest',on:true})">Turn self-test on</button></div></section>
   <section class="card"><h2>Cable</h2><p class="muted" style="margin:0 0 6px" id="cabletxt"></p><p class="muted" style="margin:0 0 12px" id="lasttxt"></p>
    <p class="muted" style="margin:0 0 12px">If you see the cable wound around the mast, press this. The rotor stops, and Home shows the unwind buttons.</p>
@@ -260,7 +251,7 @@ dialog::backdrop{background:#0008}dialog h2{margin:0 0 8px;font-size:17px;font-w
   <section class="card"><h2>Radio test (Pluto+ SDR)</h2>
    <div class="fields"><label class="field">Frequency in Hz, records 20 s<input id="freq" value="436795000" inputmode="numeric"></label></div>
    <button class="btn" onclick="go({do:'pluto',freq:v('freq')})">Record 20 s</button></section></div>
-  <section class="card"><h2>Peltrack log</h2><pre id="log"></pre></section></div>
+  <section class="card"><h2>Rotor log</h2><pre id="log"></pre></section></div>
 </div>
 
 <div id="msg" role="status" hidden><i class="led"></i><span id="msgt"></span></div>
@@ -271,13 +262,13 @@ const $=id=>document.getElementById(id),v=id=>$(id).value,text=(id,t)=>{if($(id)
 const esc=t=>String(t).replace(/[&<>"']/g,c=>'&#'+c.charCodeAt(0)+';');
 const DIRS=['North','North-east','East','South-east','South','South-west','West','North-west'];
 const dirOf=a=>DIRS[Math.floor(((+a)%360+360+22.5)%360/45)];
-let parkLoaded=false,rs=null,last=null,nextPass=null,fails=0,pelUrl=null;
+let parkLoaded=false,rs=null,last=null,nextPass=null,fails=0;
 function themeText(){text('themetxt',document.documentElement.classList.contains('dark')?'Light theme':'Dark theme')}
 function toggleTheme(){const d=document.documentElement.classList.toggle('dark');localStorage.theme=d?'dark':'light';themeText()}
 function show(p){if(!$('p-'+p))p='home';
  document.querySelectorAll('.page').forEach(e=>e.classList.toggle('on',e.id==='p-'+p));
  document.querySelectorAll('.nav[data-p]').forEach(e=>{e.classList.toggle('on',e.dataset.p===p);if(e.dataset.p===p)text('ptitle',e.textContent.trim())});
- localStorage.page=p;vis('bhome',p!=='home');showPeltrack()}
+ localStorage.page=p;vis('bhome',p!=='home')}
 document.querySelectorAll('.nav[data-p]').forEach(e=>e.onclick=()=>show(e.dataset.p));
 function say(t,wait){const bad=/\b(not|cannot|unknown|error|already|must|timeout|too long|refused|stuck|enter|end of|cable check|no answer|is being tracked)\b/i.test(t);
  $('msg').className=wait?'':(bad?'warn':'ok');text('msgt',t);vis('msg',true);clearTimeout(say.t);if(!wait)say.t=setTimeout(()=>vis('msg',false),bad?12000:7000)}
@@ -350,7 +341,7 @@ function autoJob(s){return Object.entries(s.jobs).find(([n,j])=>/^Auto station/.
 function banner(tone,title,t){$('banner').className='banner '+tone;text('btitle',title);text('btext',t||'')}
 function showBanner(s){const m=movers(s),auto=m.find(([n,j])=>/^Auto station/.test(j.label));
  if(!s.peltrack)banner('','Rotor not connected','Switch on the 12 V, then press Connect rotor on Home.');
- else if(!rs)banner('bad','Peltrack is an older version','Close its window, then press Connect rotor on Home.');
+ else if(!rs)banner('bad','The rotor program is an older version','Close its window, then press Connect rotor on Home.');
  else if(!rs.online)banner('bad','The rotor does not answer','The 12 V is off, or the rotor is still doing its self-test (2-5 min).');
  else if(rs.problem)banner('bad','The rotor needs attention',rs.problem);
  else if(!rs.cable_sure)banner('warn','Check the cable, then press START','The rotor stays still until then.');
@@ -363,14 +354,14 @@ function autoNext(s){const L=s.live&&/^Auto station/.test(s.live.name)?s.live.li
  return m?' Next: '+m[1]+' at '+m[3]+' ('+m[2]+').':''}
 function step(id,state,t){$(id).className=state;text(id+'t',t);$(id).querySelector('.n').textContent=state==='done'?'\u2713':id[1]}
 function showSteps(s){const on=s.peltrack,ans=!!(on&&rs&&rs.online),go=ans&&rs.started,m=movers(s).length>0,pk=s.park;
- step('s1',on?'done':'next',on?(ans?'Connected, the rotor answers.':'Peltrack is running, but the rotor does not answer.'):'Switch on the 12 V first. The rotor does not move.');
+ step('s1',on?'done':'next',on?(ans?'Connected, the rotor answers.':'Connected, but the rotor does not answer.'):'Switch on the 12 V first. The rotor does not move.');
  vis('bconnect',!on);$('bconnect').className='btn p';
  step('s2',go?'done':(ans?'next':''),go?'The rotor is allowed to move.':'The rotor stays still until you press this, also after a power cut.');
  vis('bstart',!go);$('bstart').className='btn'+(ans?' p':'');$('bstart').disabled=!on;
  step('s3','',pk.az!=null?'Park position: AZ '+pk.az+', EL '+pk.el+' (rotor scale).':'The park position is in Settings.');$('bpark').disabled=!go;
  const off=!!(ans&&rs.self_test==='off'&&!rs.problem),safe=off&&rs.off_ok&&!m;
- step('s4','',on?'Switch the 12 V off first, then close Peltrack.':'Nothing to do: Peltrack is closed.');
- vis('bclose',!!s.jobs.Peltrack);vis('offbox',off);vis('lowerrow',off&&!rs.off_ok&&!m);
+ step('s4','',on?'Switch the 12 V off first, then disconnect.':'Nothing to do: the rotor is disconnected.');
+ vis('bclose',!!s.jobs['Rotor program']);vis('offbox',off);vis('lowerrow',off&&!rs.off_ok&&!m);
  $('offbox').className='wide note'+(safe?' ok':'');
  text('offtitle',safe?'You can switch the 12 V off now':'Do not switch the 12 V off yet');
  text('offtxt',safe?'The antenna is at EL 0.':(m?'A tracker is running and can move the rotor. End it first (Running now).':'The self-test is off, so the antenna must be at EL 0 first.'));
@@ -383,10 +374,10 @@ async function startRotor(){const a=rs&&!rs.started&&!rs.cable_sure;
  if(a&&!await ask('Is the cable free?','Look at the mast. If the cable is not wound around it, press START. The rotor then moves to the park position.','Cable is free, START'))return;
  go({do:'start',cable_ok:!!a})}
 async function disconnect(){const m=last&&movers(last).length;
- if(await ask('Close Peltrack?',(m?'A tracker is still running and will lose the rotor. ':'')+'AZ and EL will no longer be shown and no command reaches the rotor. Switch the 12 V off first. To use the rotor again, press Connect rotor.','Close Peltrack'))stopjob('Peltrack')}
-const END={'Tracker':'End tracking','Auto station':'End Auto station','Other tracker':'End it','Peltrack':null,'Sun cal':'End calibration','Pluto test':'End test'};
+ if(await ask('Disconnect the rotor?',(m?'A tracker is still running and will lose the rotor. ':'')+'AZ and EL will no longer be shown and no command reaches the rotor. Switch the 12 V off first. To use the rotor again, press Connect rotor.','Disconnect rotor'))stopjob('Rotor program')}
+const END={'Tracker':'End tracking','Auto station':'End Auto station','Other tracker':'End it','Rotor program':null,'Sun cal':'End calibration','Pluto test':'End test'};
 function showJobs(s){const j=$('jobs');const key=JSON.stringify([s.jobs,s.tracking]);if(j.dataset.k===key)return;j.dataset.k=key;j.innerHTML='';
- const names=Object.keys(s.jobs).filter(n=>n!=='Peltrack');                    // Peltrack has its own button in step 4
+ const names=Object.keys(s.jobs).filter(n=>n!=='Rotor program');               // it has its own button in step 4
  if(!names.length){j.className='muted';j.textContent=s.tracking?'Tracking '+s.tracking.sat+' until '+s.tracking.until+'.':'No tracker is running. Start one from Track satellite or Auto station.';return}
  j.className='';
  names.forEach(n=>{const d=document.createElement('div'),t=document.createElement('span'),b=document.createElement('button');d.className='jobrow';
@@ -407,13 +398,9 @@ document.addEventListener('keydown',e=>{if($('ask').open||!$('p-home').classList
  if(/INPUT|TEXTAREA|SELECT/.test(document.activeElement.tagName)&&document.activeElement.type!=='radio')return;
  const k={ArrowUp:'up',ArrowDown:'down',ArrowLeft:'left',ArrowRight:'right'}[e.key];
  if(k){e.preventDefault();if(!e.repeat)jog(k)} else if(e.key===' '||e.key==='Escape'){e.preventDefault();go({do:'halt'})}});
-function showPeltrack(u){if(u!==undefined)pelUrl=u;       // load Peltrack's page only while its tab is open
- const f=$('pelframe'),want=pelUrl&&$('p-peltrack').classList.contains('on')?pelUrl:'about:blank';
- if(f.getAttribute('src')!==want)f.setAttribute('src',want);
- f.hidden=$('pellink').hidden=!pelUrl;$('peloff').hidden=!!pelUrl;if(pelUrl)$('pellink').href=pelUrl}
 
 async function refresh(){try{const s=await (await fetch('/status',{signal:AbortSignal.timeout(15000)})).json();fails=0;last=s;rs=s.rotor;
- showPeltrack(s.peltrack_url);text('clock',s.time);
+ text('clock',s.time);
  showBanner(s);showPos(s);showTarget(s);showSteps(s);showJobs(s);showAuto(s);showLive(s);countdown();
  if(!parkLoaded&&s.park.az!=null){$('paz').value=s.park.az;$('pel').value=s.park.el??'';$('pauto').checked=!!s.park.auto;parkLoaded=true}
  text('log',s.log.join('\n'));

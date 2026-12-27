@@ -25,7 +25,7 @@ Software for a home satellite ground station on Windows. **Peltrack** drives a P
    venv-sat\Scripts\python -m pip install -r requirements.txt
    ```
 6. Put your own latitude, longitude and altitude in `rotor-tools\station.json` (see "Set up for your site").
-7. Switch on the rotor (12 V). Double-click `rotor-tools\0-panel.bat`. It finds a free port and opens the panel in your browser. Press **Connect rotor**. The USB adapter is found by itself. The rotor stays still until you press **START + park** (see "START, power cuts and the cable"). After connecting, the **Peltrack** tab in the panel shows Peltrack's own page. You only need the panel's address: Peltrack is on the same port at `/peltrack/`.
+7. Switch on the rotor (12 V). Double-click `rotor-tools\0-panel.bat`. It finds a free port and opens the panel in your browser. Press **Connect rotor**. The USB adapter is found by itself. The rotor stays still until you press **START + park** (see "START, power cuts and the cable"). Peltrack runs in the background and the panel does not show it. Its own page is still there at `/peltrack/` on the panel's port.
 
 ## START, power cuts and the cable
 
