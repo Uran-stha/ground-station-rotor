@@ -112,6 +112,22 @@ def tracker_running():
     return who
 
 
+def keep_awake():
+    """Windows must not sleep while a tracker runs, also when nobody touches the PC: sleep stops the
+    tracker in mid-pass. The screen may still switch off. Ends by itself when this program ends.
+    It does not help against closing the lid or pressing Sleep."""
+    if os.name != "nt":
+        return True
+    import ctypes
+    ES_CONTINUOUS, ES_SYSTEM_REQUIRED = 0x80000000, 0x00000001
+    call = ctypes.windll.kernel32.SetThreadExecutionState
+    call.argtypes, call.restype = [ctypes.c_uint], ctypes.c_uint
+    ok = bool(call(ES_CONTINUOUS | ES_SYSTEM_REQUIRED))     # 0 = Windows refused
+    if not ok:
+        print("  ! Could not keep the PC awake. Set Windows sleep to Never while you track.")
+    return ok
+
+
 def claim_rotor(what):
     """Only one tracker may drive the rotor: two of them send every move twice and park at different
     places. Ends this program if another one is already running."""
@@ -128,6 +144,7 @@ def claim_rotor(what):
     os.lseek(_claim, 0, os.SEEK_SET)
     os.write(_claim, json.dumps({"pid": os.getpid(), "what": what,
                                  "since": datetime.now().strftime("%d %b %H:%M")}).encode())
+    keep_awake()
 
 
 def load_station():
@@ -556,6 +573,13 @@ class Rotor:
                 pass
 
 
+def slept_for(last_turn):
+    """Say it when the tracking loop (about 1 s per turn) stood still: the PC was asleep."""
+    gap = time.time() - last_turn
+    if gap > 45:
+        print("  ! The PC was asleep (or stopped) for %d s: the rotor was not steered in that time." % gap)
+
+
 def ang_diff(a, b):
     return abs((a - b + 180) % 360 - 180)
 
@@ -679,7 +703,10 @@ class Tracker:
                 time.sleep(min(5, max(left - 2, 0.5)))
             print()
 
+        last_turn = time.time()
         while now_utc() < p["los"] + timedelta(seconds=5):
+            slept_for(last_turn)
+            last_turn = time.time()
             t = now_utc() + timedelta(seconds=self.lead)
             if plan["mode"] == "skip_before" and t < plan["t_cross"] + timedelta(seconds=2):
                 time.sleep(0.05 if simulate else 1.0)       # wait on the far side
@@ -715,6 +742,7 @@ class Tracker:
                         print("  Pass dropped. Press START: the rotor parks, then the next pass is tracked.")
                         break
             time.sleep(0.05 if simulate else 1.0)
+        slept_for(last_turn)          # slept past the end of the pass: say so, it is not a normal finish
         print("  Pass finished (LOS).")
         try:
             os.remove(TRACK_LOCK)
