@@ -96,6 +96,13 @@ def saved_port(name, default):
 NOT_STARTED = "Not started yet: the rotor stays still. Press START + park on Home first."
 
 
+def plain(text):
+    """The user does not want to see the name Peltrack in the panel. It keeps running as before, and its
+    own page is still at /peltrack/. File and folder names (Peltrack-main, peltrack.log) stay as they are."""
+    text = re.sub(r'(^|[.!?:]\s+|["\n]\s*)Peltrack\b(?!-)', r"\1Rotor program", text)
+    return re.sub(r"\bPeltrack\b(?!-)", "the rotor program", text)
+
+
 def rotor_state():
     """Peltrack's START / cable state (dict), or None if Peltrack is off."""
     r = rotctl("\\state", 1)
@@ -315,7 +322,13 @@ def stop_all(tests=False):
             done.append(stop(name))
     if done:
         rotctl("S", 1)                       # the tracker may have sent one more move in between
-    return " ".join(x + "." for x in ["Rotor stopped" if r else "Peltrack is not running"] + done)
+    if r and r[0].strip() == "RPRT 0":
+        first = "The rotor stopped"
+    elif r is None:
+        first = "STOP did not reach the rotor: Peltrack is not running. If the rotor still moves, switch off its 12 V"
+    else:
+        first = "STOP failed: the command was not sent to the rotor. If the rotor still moves, switch off its 12 V"
+    return " ".join(x + "." for x in [first] + done)
 
 
 def capture(args, timeout=90):
@@ -387,7 +400,7 @@ def act(a):
     if kind == "peltrack":
         if rotctl("p", 2) is not None:
             return "Peltrack is already running."
-        return start("Peltrack", q(os.path.join(HERE, "1-start-peltrack.bat")))
+        return start("Rotor program", q(os.path.join(HERE, "1-start-peltrack.bat")))
     if kind == "track":
         mode = {"dry": " --dry", "real": "", "once": " --once"}.get(a.get("mode"), " --dry")
         if mode != " --dry":
@@ -503,8 +516,13 @@ def act(a):
             return "End of the rotor's turn (cable stop). Go the other way."
         el = min(max(el, geo.el_min), geo.el_max)
         new_az = geo.true_az(r)
-        if rotctl("P %.2f %.2f" % (new_az, el), 1) is None:
+        r = rotctl("P %.2f %.2f" % (new_az, el), 1)
+        if r is None:
             return "Peltrack is not running."
+        if r[0].strip() == "RPRT -9":
+            return NOT_STARTED
+        if r[0].strip() != "RPRT 0":
+            return "Peltrack refused the move (%s)." % " ".join(r).strip()
         return "Moving to true AZ %.1f, EL %.1f" % (new_az, el)
     if kind in ("park", "goto", "lower"):
         if tracking():
@@ -608,7 +626,6 @@ def _status():
     return {
         "time": datetime.now().strftime("%H:%M:%S"),
         "peltrack": pos is not None,
-        "peltrack_url": "/peltrack/" if pos is not None else None,
         "az": pos[0].strip() if pos else None,
         "rotor_az": dash_az(pos),
         "el": pos[1].strip() if pos and len(pos) > 1 else None,
@@ -676,7 +693,7 @@ class H(BaseHTTPRequestHandler):
         elif self.path == "/ping":
             self._send(200, PANEL_ID, "text/plain")
         elif self.path == "/status":
-            self._send(200, json.dumps(status()), "application/json")
+            self._send(200, plain(json.dumps(status())), "application/json")
         elif self.path.startswith("/reports/"):       # download a made report (PDF or TLE text)
             name = self.path[len("/reports/"):]
             path = os.path.join(HERE, "reports", name)
@@ -706,7 +723,7 @@ class H(BaseHTTPRequestHandler):
             msg = act(body)
         except Exception as err:          # show the error on the page instead of crashing
             msg = "Error: %s" % err
-        self._send(200, msg, "text/plain; charset=utf-8")
+        self._send(200, plain(msg), "text/plain; charset=utf-8")
 
 
 class Server(ThreadingHTTPServer):
