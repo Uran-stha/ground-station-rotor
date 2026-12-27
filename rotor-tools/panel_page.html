@@ -85,8 +85,12 @@ pre+pre{margin-top:10px}
 .page{display:none}.page.on{display:block}
 a{color:var(--acct)}
 
-#msg{position:fixed;right:24px;bottom:24px;z-index:20;max-width:440px;display:flex;gap:12px;align-items:flex-start;background:var(--card);border:1px solid var(--line2);border-radius:10px;padding:13px 16px;box-shadow:0 8px 28px #0003}
-#msg .led{width:10px;height:10px;border-radius:50%;margin-top:6px;flex:none;background:var(--acc)}#msg.ok .led{background:var(--ok)}#msg.warn .led{background:var(--warn)}
+#notes{position:fixed;right:24px;bottom:24px;z-index:20;width:min(400px,calc(100vw - 32px));display:grid;gap:10px;pointer-events:none}
+.toast{pointer-events:auto;display:flex;gap:12px;align-items:flex-start;background:var(--card);border:1px solid var(--line2);border-radius:10px;padding:13px 10px 13px 16px;box-shadow:0 8px 28px #0003;animation:rise .18s ease-out}
+.toast .led{width:10px;height:10px;border-radius:50%;margin-top:6px;flex:none;background:var(--acc)}.toast.ok .led{background:var(--ok)}.toast.warn .led{background:var(--warn)}
+.toast div{flex:1;min-width:0;overflow-wrap:anywhere}.toast b{display:block;font-weight:600}.toast time{color:var(--muted);font-size:12px;margin-top:2px;font-variant-numeric:tabular-nums}
+.toast button{border:0;background:none;color:var(--muted);font:18px/1 var(--f);padding:3px 7px;border-radius:5px;cursor:pointer}.toast button:hover{background:var(--soft);color:var(--text)}
+@keyframes rise{from{opacity:0;transform:translateY(10px)}}@media(prefers-reduced-motion:reduce){.toast{animation:none}}
 dialog{border:1px solid var(--line2);border-radius:12px;background:var(--card);color:var(--text);padding:22px 24px;max-width:440px}
 dialog::backdrop{background:#0008}dialog h2{margin:0 0 8px;font-size:17px;font-weight:600}dialog p{margin:0 0 18px}dialog .btns{justify-content:flex-end}
 
@@ -254,7 +258,7 @@ dialog::backdrop{background:#0008}dialog h2{margin:0 0 8px;font-size:17px;font-w
   <section class="card"><h2>Rotor log</h2><pre id="log"></pre></section></div>
 </div>
 
-<div id="msg" role="status" hidden><i class="led"></i><span id="msgt"></span></div>
+<div id="notes" role="status"></div>
 <dialog id="ask"><form method="dialog"><h2 id="askh"></h2><p id="askp"></p><div class="btns"><button class="btn" value="no">Cancel</button><button class="btn p" value="yes" id="asky"></button></div></form></dialog>
 
 <script>
@@ -270,16 +274,65 @@ function show(p){if(!$('p-'+p))p='home';
  document.querySelectorAll('.nav[data-p]').forEach(e=>{e.classList.toggle('on',e.dataset.p===p);if(e.dataset.p===p)text('ptitle',e.textContent.trim())});
  localStorage.page=p;vis('bhome',p!=='home')}
 document.querySelectorAll('.nav[data-p]').forEach(e=>e.onclick=()=>show(e.dataset.p));
-function say(t,wait){const bad=/\b(not|cannot|unknown|error|already|must|timeout|too long|refused|stuck|enter|end of|cable check|no answer|is being tracked)\b/i.test(t);
- $('msg').className=wait?'':(bad?'warn':'ok');text('msgt',t);vis('msg',true);clearTimeout(say.t);if(!wait)say.t=setTimeout(()=>vis('msg',false),bad?12000:7000)}
+// ---- notifications, bottom right. One key = one box: the same command again updates its box.
+const isBad=t=>/\b(not|cannot|unknown|error|failed|already|must|timeout|too long|refused|stuck|busy|nothing|is known|enter|end of|cable check|no answer|is being tracked|stopped answering)\b/i.test(t);
+function notify(key,tone,title,t,secs){const box=$('notes');let d=[...box.children].find(e=>e.dataset.k===key);
+ if(d)clearTimeout(d.timer);else{d=document.createElement('div');d.dataset.k=key;
+  d.innerHTML='<i class="led"></i><div><b></b><span></span></div><time></time><button title="Close" aria-label="Close">&times;</button>';
+  d.querySelector('button').onclick=()=>{clearTimeout(d.timer);d.remove()}}
+ if(box.lastElementChild!==d)box.append(d);
+ d.className='toast '+tone;d.querySelector('b').textContent=title;d.querySelector('span').textContent=t||'';
+ d.querySelector('time').textContent=new Date().toTimeString().slice(0,8);
+ while(box.children.length>4){clearTimeout(box.firstElementChild.timer);box.firstElementChild.remove()}
+ const end=()=>{if(d.matches(':hover'))d.timer=setTimeout(end,2000);else d.remove()};    // stays while the mouse is on it
+ if(secs)d.timer=setTimeout(end,secs*1000)}
+// command -> [name, shown while it works and when it needs attention; title when it worked]
+function cmdName(b){const sat=(b.sat||'').trim();return{
+ halt:b.tests?['End Auto station','Auto station ended, rotor stopped']:['STOP','You pressed STOP'],
+ peltrack:['Connect rotor','Connecting to the rotor'],start:['START','Rotor started'],park:['Park antenna','Parking the antenna'],
+ lower:['Lower to EL 0','Lowering the antenna'],goto:['Turn the antenna','Turning the antenna'],
+ jog:['Move '+b.dir,'Moving '+b.dir+' '+b.step+'\u00b0'],unwind:['Unwind '+b.dir,'Cable unwind '+b.dir],
+ cable_wound:['The cable is wound','Rotor stopped, cable marked as wound'],selftest:['Self-test '+(b.on?'on':'off'),'Self-test turned '+(b.on?'on':'off')],
+ track:['Track '+sat,b.mode==='dry'?'Practice started: '+sat:'Tracking started: '+sat],
+ auto:['Auto station',b.mode==='sim'?'Auto station test started':'Auto station started'],
+ stopjob:['End '+b.name,b.name==='Rotor program'?'Rotor disconnected':b.name+' ended'],save_park:['Save park position','Park position saved'],
+ suncal:['Sun calibration','Sun calibration started'],pluto:['Radio test','Radio test started'],mytles:['My own TLE','TLE file opened'],
+ find:['Search '+sat,'Search finished'],plan:['24 h plan','The plan is ready'],status:['Satellite status','Satellite check finished']}[b.do]||[b.do,b.do]}
+// What happens without a button press here: a pass begins or ends, a tracker ends, the rotor goes silent.
+// A change counts when two answers in a row show it, so one slow answer makes no false alarm.
+const mine={},seen={},maybe={};
+function did(b){const now=Date.now(),set=(...k)=>k.forEach(x=>mine[x]=now);
+ if(b.do==='halt'||b.do==='stopjob')set('tracking','mover');if(b.do==='track'||b.do==='auto')set('mover');
+ if(b.do==='stopjob'&&b.name==='Rotor program')set('link')}
+function watch(s){if(!('rotor' in s))return;const m=movers(s)[0],r=s.rotor;
+ const now={link:s.peltrack?'on':'off',tracking:s.tracking?s.tracking.sat:'',mover:m?m[1].label:''};
+ if(r){now.answers=r.online?'yes':'no';if(r.online)now.problem=r.problem||''}
+ for(const k in now){const n=now[k],o=seen[k];
+  if(o===undefined){seen[k]=n;continue}
+  if(n===o){delete maybe[k];continue}
+  if(maybe[k]!==n){maybe[k]=n;continue}
+  delete maybe[k];seen[k]=n;if(Date.now()-(mine[k]||0)<15000)continue;
+  const say=(tone,h,t)=>notify('event-'+k,tone,h,t,tone==='warn'?30:15);
+  if(k==='tracking')n?say('','Pass started: '+n,'The rotor follows it until '+s.tracking.until+'.'):say('ok','Pass ended: '+o,'');
+  else if(k==='mover')n?say('','Started: '+n,'The rotor can move by itself.'):say('ok','Ended: '+o,'It sends no more moves to the rotor.');
+  else if(k==='link')n==='on'?say('ok','Rotor connected',''):say('warn','Rotor disconnected','No command reaches the rotor now.');
+  else if(k==='answers')n==='yes'?say('ok','The rotor answers again',''):say('warn','The rotor does not answer','The 12 V is off, or the rotor is doing its self-test (2-5 min).');
+  else if(n)say('warn','The rotor needs attention',n)}}
 function ask(h,p,yes){text('askh',h);text('askp',p);text('asky',yes);const d=$('ask');d.returnValue='';d.showModal();
  return new Promise(r=>d.addEventListener('close',()=>r(d.returnValue==='yes'),{once:true}))}
 function outEl(){return document.querySelector('.page.on .out')||document.querySelector('#p-track .out')}
 async function post(body){const r=await fetch('/api',{method:'POST',headers:{'Content-Type':'application/json','X-Panel':'1'},body:JSON.stringify(body)});return r.text()}
-async function go(body,show){const w=setTimeout(()=>say('Working...',true),350);let t;
- try{t=await post(body)}catch(e){t='No answer from the panel. Is the 0-panel window still open?'}
- clearTimeout(w);
- if(show){const o=outEl();o.hidden=false;o.textContent=t;say('Done. The result is on this page.')}else say(t);refresh();return t}
+async function go(body,show){const[name,done]=cmdName(body),halt=body.do==='halt',key='cmd-'+body.do;let t,lost=false;did(body);
+ const n=go[key]=(go[key]||0)+1;                 // only the newest press of a button writes its box
+ const work=()=>notify(key,'',halt?'Stopping the rotor...':name,halt?'':'Working...');
+ if(halt)[...$('notes').children].forEach(d=>{if(/^cmd-|^event-(tracking|mover)/.test(d.dataset.k)){clearTimeout(d.timer);d.remove()}});   // what was moving before STOP is over
+ const w=halt?work():setTimeout(work,350);       // STOP is shown at once
+ try{t=await post(body)}catch(e){lost=true;t='No answer from the panel. Is the 0-panel window still open?'+(halt?' STOP may not have reached the rotor: if it still moves, switch off its 12 V.':'')}
+ clearTimeout(w);did(body);
+ if(show){const o=outEl();o.hidden=false;o.textContent=t}
+ if(go[key]===n){const bad=lost||(!show&&isBad(t));
+  notify(key,bad?'warn':'ok',bad?name:done,show&&!lost?'The result is on this page.':t,bad?(halt?60:20):(halt?20:8))}
+ refresh();return t}
 const stopjob=n=>go({do:'stopjob',name:n});
 
 // ---- satellite: name, next passes (also shown on Home)
@@ -306,11 +359,11 @@ async function plan(){const t=await go({do:'plan'},true),o=document.querySelecto
  const rows=[...t.matchAll(/^ *(\d\d-\d\d \d\d:\d\d):\d\d +(\d\d:\d\d):\d\d +([\d.]+) +(.+?) +(yes|-) *$/gm)];
  $('plan').innerHTML=rows.length?'<table><tr><th>Start</th><th>End</th><th>Max EL</th><th>Satellite</th><th>Cable turn</th></tr>'+rows.map(r=>'<tr><td>'+r[1]+'</td><td>'+r[2]+'</td><td>'+Math.round(r[3])+'\u00b0</td><td>'+esc(r[4])+'</td><td>'+(r[5]==='yes'?'Yes':'No')+'</td></tr>').join('')+'</table>':'';
  o.hidden=rows.length>0}
-async function mkreport(){const L=$('rlinks');L.textContent='Working. This can take a minute.';$('bpdf').disabled=true;
+async function mkreport(){const L=$('rlinks');notify('report','','Pass report','Making the PDF. This can take a minute.');L.textContent='Working. This can take a minute.';$('bpdf').disabled=true;
  let t;try{t=await post({do:'mkreport',sat:v('rsats'),all:$('rall').checked,start:v('rstart'),days:v('rdays'),min_el:v('rminel')})}catch(e){t='No answer from the panel.'}
  $('bpdf').disabled=false;const o=document.querySelector('#p-report .out');o.textContent=t;
  const pdf=(t.match(/passes_[A-Za-z0-9_\-]+\.pdf/)||[])[0],tle=(t.match(/passes_[A-Za-z0-9_\-]+\.tle/)||[])[0];
- o.hidden=!!pdf;
+ o.hidden=!!pdf;notify('report',pdf?'ok':'warn',pdf?'Pass report is ready':'Pass report',pdf||'No PDF was made. The reason is on the Pass report page.',pdf?8:20);
  if(!pdf){L.textContent='No PDF was made. The reason is below.';return}
  L.innerHTML='<div class="btns"><a class="btn p" style="text-decoration:none" href="/reports/'+pdf+'">Download PDF</a>'+(tle?'<a class="btn" style="text-decoration:none" href="/reports/'+tle+'">Download TLE</a>':'')+'</div>'}
 
@@ -400,7 +453,7 @@ document.addEventListener('keydown',e=>{if($('ask').open||!$('p-home').classList
  if(k){e.preventDefault();if(!e.repeat)jog(k)} else if(e.key===' '||e.key==='Escape'){e.preventDefault();go({do:'halt'})}});
 
 async function refresh(){try{const s=await (await fetch('/status',{signal:AbortSignal.timeout(15000)})).json();fails=0;last=s;rs=s.rotor;
- text('clock',s.time);
+ text('clock',s.time);watch(s);
  showBanner(s);showPos(s);showTarget(s);showSteps(s);showJobs(s);showAuto(s);showLive(s);countdown();
  if(!parkLoaded&&s.park.az!=null){$('paz').value=s.park.az;$('pel').value=s.park.el??'';$('pauto').checked=!!s.park.auto;parkLoaded=true}
  text('log',s.log.join('\n'));

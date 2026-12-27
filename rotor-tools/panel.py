@@ -322,7 +322,13 @@ def stop_all(tests=False):
             done.append(stop(name))
     if done:
         rotctl("S", 1)                       # the tracker may have sent one more move in between
-    return " ".join(x + "." for x in ["Rotor stopped" if r else "Peltrack is not running"] + done)
+    if r and r[0].strip() == "RPRT 0":
+        first = "The rotor stopped"
+    elif r is None:
+        first = "STOP did not reach the rotor: Peltrack is not running. If the rotor still moves, switch off its 12 V"
+    else:
+        first = "STOP failed: the command was not sent to the rotor. If the rotor still moves, switch off its 12 V"
+    return " ".join(x + "." for x in [first] + done)
 
 
 def capture(args, timeout=90):
@@ -510,8 +516,13 @@ def act(a):
             return "End of the rotor's turn (cable stop). Go the other way."
         el = min(max(el, geo.el_min), geo.el_max)
         new_az = geo.true_az(r)
-        if rotctl("P %.2f %.2f" % (new_az, el), 1) is None:
+        r = rotctl("P %.2f %.2f" % (new_az, el), 1)
+        if r is None:
             return "Peltrack is not running."
+        if r[0].strip() == "RPRT -9":
+            return NOT_STARTED
+        if r[0].strip() != "RPRT 0":
+            return "Peltrack refused the move (%s)." % " ".join(r).strip()
         return "Moving to true AZ %.1f, EL %.1f" % (new_az, el)
     if kind in ("park", "goto", "lower"):
         if tracking():
