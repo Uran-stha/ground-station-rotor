@@ -41,14 +41,30 @@ Only one program may drive the rotor (Auto station or Track). A second one refus
 
 The red **STOP** stops the rotor and also ends the running Tracker or Auto station, so it cannot send the rotor on again. **End Auto station** on the Auto station page does the same, and also ends a test run.
 
+## Notifications and sleep
+
+- Small boxes at the bottom right of the panel say what happened: a command was done, STOP was pressed, a pass or tracker started or ended, the rotor was connected or does not answer.
+- Windows does not go to sleep by itself while a tracker or Auto station runs. Closing the laptop lid or pressing Sleep still stops the tracking.
+
 ## Set up for your site
 
 - Put your own latitude, longitude and altitude in `rotor-tools\station.json` (the values there are only a sample).
 - `AZ_OFFSET_DEG` (North offset) in `Peltrack-main\config.json` and the park position are calibration for the original rotor. Redo the North calibration with the sun (**Sun calibration** in the panel's Settings) and save your own park position.
 
-## Manual
+## Documents
 
-`docs\Antenna_Rotor_Manual_with_Software_v0.5.docx` = hardware + software step-by-step manual.
+| File | Use it for |
+|---|---|
+| [docs/Rotor_Setup_Guide.docx](docs/Rotor_Setup_Guide.docx) | **Start here.** Software and hardware setup, step by step with pictures, and the first run |
+| [docs/Rotor_Assembly_Manual.docx](docs/Rotor_Assembly_Manual.docx) | Parts, tilt range, mast and antenna assembly, daily use, troubleshooting |
+| [docs/Rooftop_Tracking_Test.docx](docs/Rooftop_Tracking_Test.docx) | Checklist to print for a first test outside |
+| [rotor-tools/AUTOMATION-GUIDE.md](rotor-tools/AUTOMATION-GUIDE.md) | Auto station: many satellites, recording, alerts |
+
+## Changes in December 2026
+
+- **27 Dec:** notifications in the panel, the PC stays awake while a tracker runs, Peltrack runs in the background.
+- **24 Dec:** new panel design with one STOP on every page. The rotor stays still until START. Last AZ/EL and cable turn are remembered. Self-test on/off. Only one tracker at a time.
+- **23 Dec:** free ports are found automatically.
 
 ## Note
 
