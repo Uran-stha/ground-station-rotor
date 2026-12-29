@@ -4,7 +4,7 @@ Auto station tracks many satellites by itself, all day. It is started from the c
 
 ## Start of the day
 
-1. Look at the cable. Switch the 12 V on (12 V, 3 A). If the rotor's self-test is on, it turns by itself for 2 to 5 minutes. Wait until it stands still.
+1. Look at the cable. Switch the 12 V on (12 V, 2 A). If the rotor's self-test is on, it turns by itself for 2 to 5 minutes. Wait until it stands still.
 2. In the panel, on **Home**: press **Connect rotor**, then **START + park**. Nothing moves before START.
 3. On **Auto station**: press **Start Auto station**. All day long it will:
    - update the TLEs from Celestrak (every 12 hours)
@@ -34,7 +34,7 @@ At the end of the day, on **Home**: press **Lower to EL 0** if you see it, wait 
 | `station.json` | your location, park position, lowest elevation |
 | `my-tles.txt` | TLEs you add yourself |
 | `logs\station-YYYYMMDD.log` | full log of each day |
-| `logs\alerts.log` | problems only (no feedback, adapter lost, antenna stuck, Peltrack closed) |
+| `logs\alerts.log` | problems only (no feedback, adapter lost, antenna stuck, rotor program closed) |
 | `recordings\` | the recordings of each pass |
 | `status\` | lists made by **Check satellite status** |
 
