@@ -55,7 +55,7 @@ The red **STOP** stops the rotor and also ends the running Tracker or Auto stati
 | File | Use it for |
 |---|---|
 | [docs/Rotor_Setup_Guide.docx](docs/Rotor_Setup_Guide.docx) | **Start here.** Software and hardware setup, step by step with pictures, and the first run |
-| [docs/Rotor_Assembly_Manual.docx](docs/Rotor_Assembly_Manual.docx) | Parts, tilt range, mast and antenna assembly, daily use, troubleshooting |
+| [docs/Rotor_Hardware_Setup_Manual.docx](docs/Rotor_Hardware_Setup_Manual.docx) | Parts, tilt range, mast and antenna setup, daily use, troubleshooting |
 | [docs/Rooftop_Tracking_Test.docx](docs/Rooftop_Tracking_Test.docx) | Checklist to print for a first test outside |
 | [rotor-tools/AUTOMATION-GUIDE.md](rotor-tools/AUTOMATION-GUIDE.md) | Auto station: many satellites, recording, alerts |
 
